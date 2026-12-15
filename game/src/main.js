@@ -1,12 +1,17 @@
 // Twinlight Atelier — spot the difference. UI, modes, input, sound, persistence.
-// 6 scenes · 36 levels · 8 diff types · 6 modes · 2P duel · Mastery
+// 7 scenes · 42 levels · 8 diff types · 6 modes · 2P duel · scene sound · daily variants
 // V2: painter-clockmaker props, level transitions, gold-ring find bursts,
 // score breakdowns, a local Blitz leaderboard, and pass-and-play 2P duel.
+// V3: the Clockmaker's Observatory (7th scene, 42-level campaign), per-scene
+// WebAudio ambience + chimes (offline synth, starts after the first user
+// gesture, ambience rests under reduced motion), weekly daily variants
+// (Photo of the Day / Detail Day / Rush Twin), and per-scene accuracy stats.
 import {
-  SCENES, SCENE_W, SCENE_H, buildLevel, campaignLevel, dailyLevel, dailySeed,
+  SCENES, SCENE_W, SCENE_H, buildLevel, campaignLevel, dailyLevel, dailySeed, dailyVariant,
   hitTest, scoreFor, starsFor, scoreBreakdown, pickHint, workshopState, MODES, NUMBERS_LINE,
-  PITY_MISSES, PITY_STUCK_MS, hashSeed,
+  PITY_MISSES, PITY_STUCK_MS, hashSeed, CAMPAIGN_LEVELS,
   newDuel, duelApplyClick, duelWinner, addBlitzScore, blitzQualifies, sanitizeInitials,
+  sceneSound, findChime, ambienceNote, recordSceneStats, sceneAccuracy,
 } from './model.js';
 import { drawScene, drawRing, drawRingBurst } from './render.js';
 
@@ -20,26 +25,42 @@ const SHOT = params.get('shot');
 const SHOT_SEED = Number(params.get('seed') || 7);
 
 // ---------- persistence ----------
-const SAVE_KEY = 'twinlight-atelier-v2';
+const SAVE_KEY = 'twinlight-atelier-v3';
 function loadSave() {
   try {
     return JSON.parse(localStorage.getItem(SAVE_KEY))
+      || JSON.parse(localStorage.getItem('twinlight-atelier-v2'))
       || JSON.parse(localStorage.getItem('twinlight-atelier-v1')) || {};
   } catch { return {}; }
 }
 const save = Object.assign({
   stars: {}, unlocked: 1, daily: {}, streak: 0, lastDaily: '',
   stats: { found: 0, misses: 0, played: 0, bestStreak: 0 },
+  sceneStats: {},
   muted: false, contrast: false, reducedMotion: false,
   blitzBoard: [], initials: 'AAA',
 }, loadSave());
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* private mode */ } }
 const totalStars = () => Object.values(save.stars).reduce((a, b) => a + b, 0);
 
-// ---------- sound (WebAudio synth, no assets) ----------
+// ---------- sound (WebAudio synth, no assets; per-scene profiles in model.js) ----------
+// Autoplay policy: the AudioContext is created only after the first user
+// gesture (pointer or key), never on page load. Each scene has its own
+// ambience scale/waveform/tempo and find/miss/hint notes; the ambience
+// loop rests under reduced motion (event chimes still play), and the Mute
+// toggle silences everything.
 let audioCtx = null;
+let audioUnlocked = false;
+let ambStep = 0, lastAmbAt = 0;
+function unlockAudio() {
+  audioUnlocked = true;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch { /* audio unavailable */ }
+}
 function tone(freq, t0, dur, type = 'sine', gain = 0.12) {
-  if (save.muted) return;
+  if (save.muted || !audioUnlocked) return;
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
@@ -51,12 +72,26 @@ function tone(freq, t0, dur, type = 'sine', gain = 0.12) {
   } catch { /* audio unavailable */ }
 }
 const sfx = {
-  found: () => { tone(880, 0, 0.12); tone(1320, 0.07, 0.16); },
-  miss: () => tone(140, 0, 0.14, 'triangle', 0.1),
-  hint: () => tone(660, 0, 0.1),
-  win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, 0.22)),
+  found: (streak = 1) => { const [a, b] = findChime(G.sceneId, streak); const w = sceneSound(G.sceneId).wave; tone(a, 0, 0.12, w); tone(b, 0.07, 0.18, w); },
+  miss: () => tone(sceneSound(G.sceneId).miss, 0, 0.14, 'triangle', 0.1),
+  hint: () => tone(sceneSound(G.sceneId).hint, 0, 0.12, sceneSound(G.sceneId).wave),
+  win: () => { const s = sceneSound(G.sceneId); [...s.scale, s.scale[0] * 2].forEach((f, i) => tone(f, i * 0.09, 0.24, s.wave)); },
   click: () => tone(440, 0, 0.05, 'square', 0.04),
 };
+// One soft ambience note per tempo tick while a level is live. Called from
+// the frame loop; a no-op until audio is unlocked, while muted, under
+// reduced motion, or outside the play screen.
+function ambienceTick() {
+  if (screen !== 'play' || G.over || !G.level) return;
+  if (save.muted || save.reducedMotion || !audioUnlocked) return;
+  const s = sceneSound(G.sceneId);
+  const t = performance.now();
+  if (t - lastAmbAt < s.tempoMs) return;
+  lastAmbAt = t;
+  tone(ambienceNote(G.sceneId, ambStep), 0, 1.5, s.wave, 0.028);
+  if (ambStep % 4 === 0) tone(s.scale[0] / 2, 0, 1.8, s.wave, 0.018);
+  ambStep++;
+}
 
 // ---------- game state ----------
 const PANEL = { y: 150, w: 560, h: 582, lx: 36, rx: 684 };
@@ -71,7 +106,7 @@ const G = {
   zoom: 1, panX: 0, panY: 0, magnifier: false, mouse: { x: -99, y: -99 },
   finder: { panel: 0, x: SCENE_W / 2, y: SCENE_H / 2 }, keyboardMode: false,
   missFlash: null, findPulse: 0, endlessRound: 0, dailyDate: '', shareSeq: [],
-  duel: null, findTimes: {}, transAt: -10000, transTitle: '',
+  duel: null, findTimes: {}, transAt: -10000, transTitle: '', variant: null,
   breakdown: null, pendingBlitz: null, enteringInitials: false, initialsDraft: '',
 };
 function now() { return SHOT ? 100000 : performance.now(); }
@@ -82,6 +117,8 @@ function startLevel(mode, opts = {}) {
   G.hintsUsed = 0; G.hintStage = 0; G.hintInfo = null; G.over = false; G.won = false;
   G.zoom = 1; G.panX = 0; G.panY = 0; G.shareSeq = [];
   G.duel = mode === 'duel' ? newDuel() : null;
+  G.variant = null;
+  ambStep = 0; lastAmbAt = 0;
   G.findTimes = {}; G.breakdown = null; G.pendingBlitz = null; G.enteringInitials = false;
   const tools = workshopState(totalStars()).filter((w) => w.done && w.tool);
   G.hintSlots = 2 + (tools.some((t) => t.tool === '+1 hint slot') ? 1 : 0);
@@ -94,6 +131,7 @@ function startLevel(mode, opts = {}) {
     G.dailyDate = opts.date || new Date().toISOString().slice(0, 10);
     G.level = dailyLevel(G.dailyDate);
     G.sceneId = G.level.scene.id;
+    G.variant = G.level.variant;
   } else if (mode === 'endless') {
     G.endlessRound = opts.round || 0;
     const seed = hashSeed(`endless-${G.endlessRound}-${opts.salt || 0}`);
@@ -114,21 +152,28 @@ function startLevel(mode, opts = {}) {
     G.level = buildLevel(G.sceneId, seed, mode === 'blitz' ? 6 : 5, 2);
   }
   G.startedAt = now(); G.lastFindAt = now();
-  G.timeLeft = MODES[mode].timed ? MODES[mode].seconds : 0;
+  G.timeLeft = MODES[mode].timed ? MODES[mode].seconds
+    : (mode === 'daily' && G.variant && G.variant.timed ? G.variant.seconds : 0);
   screen = 'play';
   // level transition: a short fade + title card (instant under reduced motion,
   // and pre-finished in screenshot staging so shots show pure gameplay)
   G.transAt = (save.reducedMotion || SHOT) ? now() - 10000 : now();
   G.transTitle = mode === 'campaign'
     ? `LEVEL ${G.levelIndex + 1} — ${G.level.scene.name.toUpperCase()}`
-    : `${MODES[mode].name.toUpperCase()} — ${G.level.scene.name.toUpperCase()}`;
+    : mode === 'daily' && G.variant
+      ? `DAILY · ${G.variant.name.toUpperCase()} — ${G.level.scene.name.toUpperCase()}`
+      : `${MODES[mode].name.toUpperCase()} — ${G.level.scene.name.toUpperCase()}`;
   announce(mode === 'duel'
     ? `${G.level.scene.name}. Two-player duel: Player 1 starts. A find keeps the turn; a miss passes it.`
-    : `${G.level.scene.name}. Find ${G.level.diffCount} differences.`);
+    : mode === 'daily' && G.variant
+      ? `${G.level.scene.name}. Daily variant: ${G.variant.name}. ${G.variant.blurb} Find ${G.level.diffCount} differences.`
+      : `${G.level.scene.name}. Find ${G.level.diffCount} differences.`);
 }
 function announce(msg) { if (statusEl) statusEl.textContent = msg; }
 
 function elapsed() { return (now() - G.startedAt) / 1000; }
+// Timed play: the mode's own clock, or the Rush Twin daily variant's.
+function isTimed() { return MODES[G.mode].timed || (G.mode === 'daily' && G.variant && G.variant.timed); }
 
 function tryClick(sx, sy) {
   if (screen !== 'play' || G.over) return;
@@ -140,7 +185,7 @@ function tryClick(sx, sy) {
     G.streak++; G.bestStreakRun = Math.max(G.bestStreakRun, G.streak);
     G.lastFindAt = now(); G.findPulse = now();
     G.shareSeq.push('G');
-    sfx.found();
+    sfx.found(G.streak);
     announce(`Found ${G.found.size} of ${G.level.diffCount}.`);
     if (G.found.size === G.level.diffCount) finishLevel(true);
   } else if (id < 0) {
@@ -150,6 +195,7 @@ function tryClick(sx, sy) {
     sfx.miss();
     const cfg = MODES[G.mode];
     if (cfg.missPenalty === 'time') G.timeLeft = Math.max(0, G.timeLeft - cfg.missSeconds);
+    else if (isTimed()) G.timeLeft = Math.max(0, G.timeLeft - 5); // Rush Twin miss: −5s
     announce(`Not a difference. ${G.level.diffCount - G.found.size} remain.`);
     if (G.misses > 0 && G.misses % PITY_MISSES === 0) grantPityHint();
   }
@@ -163,7 +209,7 @@ function tryDuelClick(id, sx, sy) {
     G.found.add(id);
     G.findTimes[id] = now();
     G.lastFindAt = now(); G.findPulse = now();
-    sfx.found();
+    sfx.found(G.duel.streaks[res.player]);
     announce(`Player ${res.player + 1} found one (+${res.points}) and keeps the turn. ${G.level.diffCount - G.found.size} remain.`);
     if (G.found.size === G.level.diffCount) finishLevel(true);
   } else {
@@ -214,16 +260,17 @@ function finishLevel(won) {
   save.stats.played++;
   save.stats.found += G.found.size;
   save.stats.misses += G.misses;
+  save.sceneStats = recordSceneStats(save.sceneStats, G.sceneId, G.found.size, G.misses + (G.mode === 'duel' && G.duel ? G.duel.misses[0] + G.duel.misses[1] : 0));
   save.stats.bestStreak = Math.max(save.stats.bestStreak, G.bestStreakRun);
   if (won) {
     sfx.win();
     if (G.mode === 'campaign') {
       const s = starsFor(G.misses, G.hintsUsed);
       save.stars[G.levelIndex] = Math.max(save.stars[G.levelIndex] || 0, s);
-      save.unlocked = Math.max(save.unlocked, Math.min(36, G.levelIndex + 2));
+      save.unlocked = Math.max(save.unlocked, Math.min(CAMPAIGN_LEVELS, G.levelIndex + 2));
     }
     if (G.mode === 'daily') {
-      save.daily[G.dailyDate] = { found: G.found.size, total: G.level.diffCount, misses: G.misses, seq: G.shareSeq.join('') };
+      save.daily[G.dailyDate] = { found: G.found.size, total: G.level.diffCount, misses: G.misses, seq: G.shareSeq.join(''), variant: G.variant ? G.variant.id : 'classic' };
       const y = new Date(Date.parse(G.dailyDate) - 86400000).toISOString().slice(0, 10);
       save.streak = save.lastDaily === y ? save.streak + 1 : 1;
       save.lastDaily = G.dailyDate;
@@ -289,7 +336,11 @@ function drawPanel(px, objects, isRight) {
   ctx.translate(SCENE_W / 2 + G.panX, SCENE_H / 2 + G.panY);
   ctx.scale(G.zoom, G.zoom);
   ctx.translate(-SCENE_W / 2 - G.panX, -SCENE_H / 2 - G.panY);
-  drawScene(ctx, G.level.scene, objects, { contrast: save.contrast });
+  drawScene(ctx, G.level.scene, objects, {
+    contrast: save.contrast,
+    photo: G.mode === 'daily' && G.variant && G.variant.photo,
+    photoLabel: `PHOTO OF THE DAY · ${G.dailyDate}`,
+  });
   // hint stage 1: quadrant glow
   if (G.hintInfo && now() < G.hintUntil && G.hintInfo.stage === 1) {
     const q = G.hintInfo.quadrant;
@@ -347,7 +398,11 @@ function drawMagnifier() {
   ctx.translate(G.mouse.x, G.mouse.y);
   ctx.scale(2.2 * SCALE * G.zoom, 2.2 * SCALE * G.zoom);
   ctx.translate(-s.x, -s.y);
-  drawScene(ctx, G.level.scene, inLeft ? G.level.left : G.level.right, { contrast: save.contrast });
+  drawScene(ctx, G.level.scene, inLeft ? G.level.left : G.level.right, {
+    contrast: save.contrast,
+    photo: G.mode === 'daily' && G.variant && G.variant.photo,
+    photoLabel: `PHOTO OF THE DAY · ${G.dailyDate}`,
+  });
   ctx.restore();
   ctx.strokeStyle = '#ffd24b'; ctx.lineWidth = 4;
   ctx.beginPath(); ctx.arc(G.mouse.x, G.mouse.y, R, 0, 7); ctx.stroke();
@@ -358,8 +413,11 @@ function drawPlay() {
   const left = G.level.diffCount - G.found.size;
   text('TWINLIGHT ATELIER', 36, 46, 30, '#ffd98a', 'left', true);
   text(`${MODES[G.mode].name} · ${G.level.scene.name}`, 36, 74, 18, '#cbbf9f');
-  text(G.level.scene.tag, 36, 97, 15, '#9a8d6d');
-  text(NUMBERS_LINE, 36, 120, 14.5, '#e8b34b');
+  const variantShort = G.variant && (G.variant.photo ? 'sepia print, dated frame' : G.variant.timed ? `${G.variant.seconds}-second clock` : G.variant.typePool ? 'subtle shifts only' : 'the plain twin');
+  text(G.mode === 'daily' && G.variant ? `${G.variant.name} — ${variantShort}` : G.level.scene.tag, 36, 97, 15, '#9a8d6d');
+  text(NUMBERS_LINE, 36, 120, 12.8, '#e8b34b');
+  const snd = sceneSound(G.sceneId);
+  text(`Sound · ${snd.name}${save.muted ? ' (muted)' : ''}`, 36, 140, 13.5, '#8fe3c0');
   // the big remaining counter — readable at thumbnail size
   panel(W / 2 - 130, 18, 260, 104, 'rgba(20,16,34,0.95)');
   text(`${left} LEFT`, W / 2, 78, 52, left === 0 ? '#8fe3c0' : '#ffd24b', 'center', true);
@@ -370,7 +428,7 @@ function drawPlay() {
     ctx.beginPath(); ctx.arc(W / 2 - (G.level.diffCount - 1) * 11 + i * 22, 132, 7, 0, 7); ctx.fill();
   }
   const cfg = MODES[G.mode];
-  const timeStr = cfg.timed ? `${Math.max(0, Math.ceil(G.timeLeft))}s` : `${Math.floor(elapsed() / 60)}:${String(Math.floor(elapsed() % 60)).padStart(2, '0')}`;
+  const timeStr = isTimed() ? `${Math.max(0, Math.ceil(G.timeLeft))}s` : `${Math.floor(elapsed() / 60)}:${String(Math.floor(elapsed() % 60)).padStart(2, '0')}`;
   if (G.mode === 'duel' && G.duel) {
     // pass-and-play scoreboard: both players, current turn lit gold
     for (let p = 0; p < 2; p++) {
@@ -384,7 +442,7 @@ function drawPlay() {
     text(`Elapsed ${timeStr} · find keeps the turn, miss passes it`, W - 36, 122, 14, '#9a8d6d', 'right');
   } else {
     text(`Score ${scoreFor(G.found.size, G.misses, G.hintsUsed, G.bestStreakRun)}`, W - 36, 46, 22, '#f3ead8', 'right', true);
-    text(`Streak ×${G.streak} · Misses ${G.misses} · ${cfg.timed ? 'Time' : 'Elapsed'} ${timeStr}`, W - 36, 76, 17, '#cbbf9f', 'right');
+    text(`Streak ×${G.streak} · Misses ${G.misses} · ${isTimed() ? 'Time' : 'Elapsed'} ${timeStr}`, W - 36, 76, 17, '#cbbf9f', 'right');
   }
   drawPanel(PANEL.lx, G.level.left, false);
   drawPanel(PANEL.rx, G.level.right, true);
@@ -503,9 +561,13 @@ function drawWinOverlay() {
         text(`${w.done ? '●' : '○'} ${w.name} (${w.stars}★)`, rx, py + 180 + i * 26, 15.5, w.done ? '#8fe3c0' : '#9a8d6d');
       });
       text(`${totalStars()} stars total · ${save.stats.found} differences found lifetime`, rx, py + 330, 15, '#cbbf9f');
-      text('Stars restore the atelier and unlock permanent tools.', rx, py + 356, 14.5, '#9a8d6d');
+      const sAcc = sceneAccuracy(save.sceneStats, G.sceneId);
+      const sPlayed = (save.sceneStats[G.sceneId] || {}).played || 0;
+      const shortScene = G.level.scene.name.replace('The ', '').replace('Twinlight ', '').replace("Clockmaker's ", '');
+      text(sAcc === null ? `${shortScene}: first hunt here` : `${shortScene} accuracy ${sAcc}% · ${sPlayed} hunts`, rx, py + 356, 14.5, '#8fe3c0');
+      text('Stars restore the atelier and unlock permanent tools.', rx, py + 380, 14.5, '#9a8d6d');
     }
-    if (G.mode === 'campaign' && G.levelIndex < 35) button(W / 2 - 230, py + ph - 66, 210, 50, 'Next level', () => startLevel('campaign', { index: G.levelIndex + 1 }), { primary: true });
+    if (G.mode === 'campaign' && G.levelIndex < CAMPAIGN_LEVELS - 1) button(W / 2 - 230, py + ph - 66, 210, 50, 'Next level', () => startLevel('campaign', { index: G.levelIndex + 1 }), { primary: true });
     if (G.mode === 'endless') button(W / 2 - 230, py + ph - 66, 210, 50, `Round ${G.endlessRound + 2}`, () => startLevel('endless', { round: G.endlessRound + 1, salt: Date.now() % 997 }), { primary: true });
     if (G.mode === 'daily') button(W / 2 - 230, py + ph - 66, 210, 50, 'Daily result', () => { screen = 'daily'; }, { primary: true });
     if (G.mode === 'blitz') button(W / 2 - 230, py + ph - 66, 210, 50, 'Blitz again', () => startLevel('blitz', { sceneId: pickScene(), salt: Date.now() % 997 }), { primary: true });
@@ -554,10 +616,11 @@ function drawMenu() {
   text('5 to find', 475, 500, 18, '#ffd24b', 'center', true);
   // mode buttons
   const bx = 660;
-  button(bx, 190, 560, 54, `Campaign — level ${Math.min(36, save.unlocked)} of 36 · ${totalStars()}★`, () => { screen = 'atelier'; }, { primary: true, size: 20 });
+  button(bx, 190, 560, 54, `Campaign — level ${Math.min(CAMPAIGN_LEVELS, save.unlocked)} of ${CAMPAIGN_LEVELS} · ${totalStars()}★`, () => { screen = 'atelier'; }, { primary: true, size: 20 });
   button(bx, 252, 270, 48, 'Timed Blitz', () => startLevel('blitz', { sceneId: pickScene(), salt: Date.now() % 997 }));
   button(bx + 290, 252, 270, 48, 'Zen (no timer)', () => startLevel('zen', { sceneId: pickScene() }));
-  button(bx, 308, 270, 48, 'Daily twin', () => startLevel('daily'));
+  const todayVariant = dailyVariant(new Date().toISOString().slice(0, 10));
+  button(bx, 308, 270, 48, `Daily · ${todayVariant.name}`, () => startLevel('daily'), { size: 15 });
   button(bx + 290, 308, 270, 48, 'Endless', () => startLevel('endless', { salt: Date.now() % 997 }));
   button(bx, 364, 270, 48, 'Mastery replay', () => startLevel('mastery', { sceneId: pickScene(), salt: Date.now() % 997 }));
   button(bx + 290, 364, 270, 48, '2P Duel (pass & play)', () => startLevel('duel', { sceneId: pickScene(), salt: Date.now() % 997 }), { size: 16 });
@@ -573,9 +636,10 @@ function drawMenu() {
   panel(bx, 588, 560, 92);
   drawLeaderboard(bx + 20, 612, 520, { rows: 3, rowH: 17, titleSize: 15 });
   // scene chips + fairness card
-  text('Scenes:', 40, 560, 17, '#ffd98a', 'left', true);
+  text('Scenes — tap one for a Zen hunt (each has its own sound):', 40, 560, 16, '#ffd98a', 'left', true);
   SCENES.forEach((s, i) => {
-    button(40 + (i % 3) * 200, 574 + Math.floor(i / 3) * 52, 188, 42, s.name.replace('The ', ''), () => startLevel('zen', { sceneId: s.id }), { size: 14 });
+    const short = s.name.replace('The ', '').replace('Twinlight ', '').replace("Clockmaker's ", '');
+    button(40 + (i % 4) * 155, 574 + Math.floor(i / 4) * 50, 148, 42, short, () => startLevel('zen', { sceneId: s.id }), { size: 13 });
   });
   panel(660, 688, 560, 96);
   text('FAIR BY CONSTRUCTION — TESTED', 680, 714, 16, '#ffd98a', 'left', true);
@@ -627,24 +691,24 @@ function drawAtelier() {
     ctx.lineWidth = 5;
   }
   ws.forEach((w, i) => text(`${w.done ? '●' : '○'} ${w.name} (${w.stars}★)${w.tool ? ` → ${w.tool}` : ''}`, 540, 150 + i * 24, 15, w.done ? '#8fe3c0' : '#9a8d6d'));
-  // level path (right): 36 nodes, 6 per row, one row per scene cycle
-  text('36 LEVELS — 6 SCENES × 6 TIERS', 540, 300, 18, '#ffd98a', 'left', true);
-  for (let i = 0; i < 36; i++) {
-    const col = i % 6, row = Math.floor(i / 6);
-    const x = 560 + col * 118, y = 330 + row * 62;
+  // level path (right): 42 nodes, 7 per row, one row per scene cycle
+  text('42 LEVELS — 7 SCENES × 6 TIERS', 540, 300, 18, '#ffd98a', 'left', true);
+  for (let i = 0; i < CAMPAIGN_LEVELS; i++) {
+    const col = i % 7, row = Math.floor(i / 7);
+    const x = 542 + col * 100, y = 330 + row * 62;
     const locked = i + 1 > save.unlocked;
     const s = save.stars[i] || 0;
     ctx.fillStyle = locked ? 'rgba(255,255,255,0.05)' : (s ? 'rgba(232,179,75,0.85)' : 'rgba(255,255,255,0.14)');
-    ctx.beginPath(); ctx.roundRect(x, y, 104, 50, 10); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(x, y, 90, 50, 10); ctx.fill();
     ctx.strokeStyle = '#e8b34b'; ctx.lineWidth = 1.5; ctx.stroke();
     const nodeInk = locked ? '#8a84a0' : (s ? '#241a08' : '#f3ead8');
-    text(locked ? '···' : `${i + 1}`, x + 52, y + 24, 18, nodeInk, 'center', true);
-    text(locked ? 'locked' : ('★'.repeat(s) + '☆'.repeat(3 - s)), x + 52, y + 42, 13, nodeInk, 'center');
-    if (!locked) buttons.push({ x, y, w: 104, h: 50, fn: () => startLevel('campaign', { index: i }) });
+    text(locked ? '···' : `${i + 1}`, x + 45, y + 24, 18, nodeInk, 'center', true);
+    text(locked ? 'locked' : ('★'.repeat(s) + '☆'.repeat(3 - s)), x + 45, y + 42, 13, nodeInk, 'center');
+    if (!locked) buttons.push({ x, y, w: 90, h: 50, fn: () => startLevel('campaign', { index: i }) });
   }
-  text('Row = tier (harder, more differences). Column cycles the 6 scenes.', 540, 730, 15, '#cbbf9f');
+  text('Row = tier (harder, more differences). Column cycles the 7 scenes.', 540, 730, 15, '#cbbf9f');
   button(36, 700, 160, 46, 'Menu', () => { screen = 'menu'; });
-  button(1010, 700, 220, 46, 'Play next level', () => startLevel('campaign', { index: Math.min(35, save.unlocked - 1) }), { primary: true });
+  button(1010, 700, 220, 46, 'Play next level', () => startLevel('campaign', { index: Math.min(CAMPAIGN_LEVELS - 1, save.unlocked - 1) }), { primary: true });
 }
 
 function drawDaily() {
@@ -653,7 +717,10 @@ function drawDaily() {
   header('Daily twin & album', `same twin for everyone · ${date} UTC`);
   const rec = save.daily[date];
   panel(36, 120, 600, 300);
+  const variant = dailyVariant(date);
   text(`DAILY — ${date}`, 60, 160, 24, '#ffd98a', 'left', true);
+  text(`This week: ${variant.name}`, 612, 160, 18, '#8fe3c0', 'right', true);
+  text(variant.blurb, 612, 184, 14, '#cbbf9f', 'right');
   if (rec) {
     text(`Found ${rec.found}/${rec.total} · Misses ${rec.misses}`, 60, 196, 19, '#f3ead8');
     // share grid: gold = clean find, red = miss, in click order
@@ -685,16 +752,19 @@ function drawDaily() {
   panel(36, 444, 800, 240);
   text('ALBUM OF RESTORED SCENES', 60, 484, 20, '#ffd98a', 'left', true);
   SCENES.forEach((s, i) => {
-    const x = 56 + i * 128;
+    const x = 52 + i * 110;
     const lvl = buildLevel(s.id, hashSeed(`album-${s.id}`), 4, 1);
     ctx.save();
-    ctx.beginPath(); ctx.roundRect(x, 500, 118, 112, 8); ctx.clip();
-    ctx.translate(x, 500); ctx.scale(118 / SCENE_W, 112 / SCENE_H);
+    ctx.beginPath(); ctx.roundRect(x, 500, 100, 104, 8); ctx.clip();
+    ctx.translate(x, 500); ctx.scale(100 / SCENE_W, 104 / SCENE_H);
     drawScene(ctx, lvl.scene, lvl.left, {});
     ctx.restore();
-    const stars = [0, 1, 2, 3, 4, 5].reduce((a, t) => a + (save.stars[t * 6 + i] || 0), 0);
-    text(s.name.replace('The ', '').replace('Twinlight ', ''), x + 59, 634, 12.5, '#f3ead8', 'center', true);
-    text(`${stars}★ of 18`, x + 59, 654, 12.5, '#cbbf9f', 'center');
+    const stars = [0, 1, 2, 3, 4, 5].reduce((a, t) => a + (save.stars[t * 7 + i] || 0), 0);
+    const acc = sceneAccuracy(save.sceneStats, s.id);
+    const played = (save.sceneStats[s.id] || {}).played || 0;
+    text(s.name.replace('The ', '').replace('Twinlight ', '').replace("Clockmaker's ", ''), x + 50, 626, 11.5, '#f3ead8', 'center', true);
+    text(`${stars}★ of 18`, x + 50, 644, 11.5, '#cbbf9f', 'center');
+    text(acc === null ? 'no hunts yet' : `acc ${acc}% · ${played} hunts`, x + 50, 662, 11, '#8fe3c0', 'center');
   });
   panel(852, 444, 392, 240);
   drawLeaderboard(876, 484, 344, { rows: 8, rowH: 21 });
@@ -727,6 +797,7 @@ canvas.addEventListener('pointermove', (e) => {
   }
 });
 canvas.addEventListener('pointerdown', (e) => {
+  unlockAudio();
   const r = canvas.getBoundingClientRect();
   G.mouse.x = (e.clientX - r.left) * W / r.width;
   G.mouse.y = (e.clientY - r.top) * H / r.height;
@@ -749,6 +820,7 @@ canvas.addEventListener('wheel', (e) => {
   if (G.zoom === 1) { G.panX = 0; G.panY = 0; }
 }, { passive: false });
 window.addEventListener('keydown', (e) => {
+  unlockAudio();
   if (G.enteringInitials) {
     if (/^[a-zA-Z]$/.test(e.key) && G.initialsDraft.length < 3) G.initialsDraft += e.key.toUpperCase();
     else if (e.key === 'Backspace') G.initialsDraft = G.initialsDraft.slice(0, -1);
@@ -774,15 +846,18 @@ window.addEventListener('keydown', (e) => {
 function stageShot(name) {
   save.muted = true;
   if (name === 'cover') {
-    startLevel('campaign', { index: 0 });
-    G.level = buildLevel('atelier', hashSeed(`cover-${SHOT_SEED}`), 7, 1);
-    G.sceneId = 'atelier';
+    // v3 cover: the new Observatory scene mid-hunt, sound chip live
+    save.muted = false;
+    startLevel('campaign', { index: 6 });
+    G.level = buildLevel('observatory', hashSeed(`cover-${SHOT_SEED}`), 7, 1);
+    G.sceneId = 'observatory';
     for (const d of G.level.diffs.slice(0, 3)) { G.found.add(d.id); G.findTimes[d.id] = now() - 260; }
     G.streak = 3; G.bestStreakRun = 3; G.misses = 1;
     G.shareSeq = ['G', 'G', 'X', 'G'];
   } else if (name === 'gameplay') {
     // 2P duel mid-game on a hard Library level: P1 leads, P2 to move,
     // synced zoom + magnifier over the hinted quadrant
+    save.muted = false;
     startLevel('duel', { sceneId: 'library', salt: SHOT_SEED });
     G.level = buildLevel('library', hashSeed(`gameplay-${SHOT_SEED}`), 8, 4);
     G.sceneId = 'library';
@@ -817,17 +892,27 @@ function stageShot(name) {
     G.keyboardMode = true;
     G.finder = { panel: 0, x: 180, y: 300 };
   } else if (name === 'atelier') {
-    save.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 2, 7: 3, 8: 2, 9: 3, 10: 2, 11: 3, 12: 2 };
-    save.unlocked = 14;
+    save.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 7: 2, 8: 3, 9: 2, 10: 3, 11: 2, 12: 3, 13: 2, 14: 3, 15: 2, 16: 3 };
+    save.unlocked = 18;
     screen = 'atelier';
   } else if (name === 'daily') {
-    G.dailyDate = '2026-12-15';
+    // 2026-12-25 falls in a Photo of the Day week
+    G.dailyDate = '2026-12-25';
     const seq = 'GGGXXGGGGXGGG';
     save.daily = {};
-    for (const d of ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15']) {
-      save.daily[d] = { found: 7, total: 7, misses: 3, seq };
+    for (const d of ['2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25']) {
+      save.daily[d] = { found: 8, total: 8, misses: 3, seq, variant: 'photo' };
     }
-    save.daily['2026-12-02'] = { found: 6, total: 7, misses: 5, seq: 'GGXGGXGG' };
+    save.daily['2026-12-12'] = { found: 6, total: 6, misses: 5, seq: 'GGXGGXGG', variant: 'rush' };
+    save.sceneStats = {
+      atelier: { found: 86, misses: 21, played: 14 },
+      library: { found: 54, misses: 19, played: 9 },
+      kitchen: { found: 38, misses: 16, played: 7 },
+      greenhouse: { found: 29, misses: 9, played: 5 },
+      station: { found: 22, misses: 11, played: 4 },
+      market: { found: 17, misses: 8, played: 3 },
+      observatory: { found: 31, misses: 7, played: 5 },
+    };
     save.streak = 7;
     save.blitzBoard = [
       { name: 'HNA', score: 1240, found: 11, misses: 2, date: '2026-12-15' },
@@ -837,8 +922,8 @@ function stageShot(name) {
       { name: 'MFT', score: 690, found: 7, misses: 6, date: '2026-12-13' },
       { name: 'JOO', score: 540, found: 6, misses: 7, date: '2026-12-12' },
     ];
-    save.stats = { found: 214, misses: 61, played: 38, bestStreak: 9 };
-    save.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 2, 7: 3, 8: 2, 9: 3, 10: 2, 11: 3, 12: 2, 13: 3, 14: 2, 15: 3, 16: 2, 17: 3, 18: 2 };
+    save.stats = { found: 277, misses: 91, played: 47, bestStreak: 9 };
+    save.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 7: 2, 8: 3, 9: 2, 10: 3, 11: 2, 12: 3, 13: 2, 14: 3, 15: 2, 16: 3, 17: 2, 18: 3, 19: 2, 20: 3 };
     screen = 'daily';
   }
 }
@@ -851,8 +936,8 @@ function frame() {
   const dt = Math.min(0.1, (t - lastTick) / 1000);
   lastTick = t;
   if (screen === 'play' && !G.over && !SHOT) {
-    const cfg = MODES[G.mode];
-    if (cfg.timed) {
+    ambienceTick();
+    if (isTimed()) {
       G.timeLeft -= dt;
       if (G.timeLeft <= 0) { G.timeLeft = 0; finishLevel(false); }
     }

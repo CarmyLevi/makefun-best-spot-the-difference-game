@@ -1,5 +1,5 @@
 // Twinlight Atelier (Node 22, standard library only): a spot-the-difference game —
-// 6 scenes · 36 levels · 8 diff types · 6 modes · 2P duel · Mastery.
+// 7 scenes · 42 levels · 8 diff types · 6 modes · 2P duel · scene sound · daily variants.
 // The game is this directory's game/ folder, plain static files a desktop browser loads
 // offline (game/index.html and its ES modules, no library and no network request), and
 // this program hands it in: it copies game/ and screenshots/ from beside this file to
@@ -11,7 +11,12 @@
 // hero scene carries six v2 props (palette, brush jar, wall clock, easel, paint tube,
 // sketch) with detail mutations, scenes hold 60-100 objects, and the pure model also
 // carries the score breakdown, the pass-and-play 2P duel rules, and the local Blitz
-// top-10 leaderboard — each asserted by the same test suite.
+// top-10 leaderboard. V3 adds a seventh scene (the Clockmaker's Observatory: telescope,
+// orrery, hourglass, moon-phase dial) for a 42-level campaign, per-scene WebAudio sound
+// profiles (ambience scale, streak-climbing find chimes; synthesised offline, started
+// only after the first user gesture), weekly daily variants (Photo of the Day with a
+// sepia print grade, Detail Day's subtle-only mutations, the timed Rush Twin), and
+// per-scene accuracy statistics — each asserted by the same test suite.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:

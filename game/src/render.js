@@ -118,6 +118,41 @@ function drawDecor(ctx, scene) {
     ctx.fillStyle = '#e8e3d5'; ctx.font = 'bold 24px Georgia, serif'; ctx.textAlign = 'center';
     ctx.fillText('PLATFORM 9 · 23:59', SCENE_W / 2, 46);
     ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(30, SCENE_H - 92, SCENE_W - 60, 10);
+  } else if (scene.layout === 'dome') {
+    // observatory dome: slit opening with a star field, brass meridian ring,
+    // and a moon-phase frieze along the top (backdrop, same on both panels)
+    ctx.fillStyle = 'rgba(6,10,22,0.85)';
+    ctx.beginPath(); ctx.moveTo(SCENE_W / 2 - 70, 108); ctx.lineTo(SCENE_W / 2 - 26, 10); ctx.lineTo(SCENE_W / 2 + 26, 10); ctx.lineTo(SCENE_W / 2 + 70, 108); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(159,208,255,0.5)'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = '#eaf4ff';
+    for (const [sx, sy, sr] of [[-30, 34, 2.2], [-8, 58, 1.6], [16, 40, 2], [34, 70, 1.5], [-42, 78, 1.4], [4, 88, 1.8], [24, 96, 1.3]]) {
+      ctx.beginPath(); ctx.arc(SCENE_W / 2 + sx, sy, sr, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = '#f3ead8';
+    ctx.beginPath(); ctx.arc(SCENE_W / 2 + 44, 30, 10, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(6,10,22,0.85)';
+    ctx.beginPath(); ctx.arc(SCENE_W / 2 + 49, 27, 9, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(232,179,75,0.4)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(SCENE_W / 2, 250, 215, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i <= 10; i++) {
+      const a = Math.PI * 1.15 + i * Math.PI * 0.07;
+      ctx.beginPath();
+      ctx.moveTo(SCENE_W / 2 + Math.cos(a) * 207, 250 + Math.sin(a) * 207);
+      ctx.lineTo(SCENE_W / 2 + Math.cos(a) * 223, 250 + Math.sin(a) * 223);
+      ctx.stroke();
+    }
+    // moon-phase frieze: five phases across the top corners
+    for (const [mx, ph] of [[52, 0], [96, 1], [424, 2], [468, 3]]) {
+      ctx.strokeStyle = 'rgba(159,208,255,0.55)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(mx, 46, 14, 0, 7); ctx.stroke();
+      ctx.fillStyle = '#f3ead8';
+      ctx.beginPath(); ctx.arc(mx, 46, 12, 0, 7); ctx.fill();
+      ctx.fillStyle = scene.wall[0];
+      ctx.beginPath(); ctx.arc(mx + (ph - 1.5) * 5, 46, 11, 0, 7); ctx.fill();
+    }
+    // brass floor rail
+    ctx.fillStyle = 'rgba(232,179,75,0.35)'; ctx.fillRect(20, SCENE_H - 56, SCENE_W - 40, 3);
   } else if (scene.layout === 'stalls') {
     // bunting + awning stripes
     for (let i = 0; i < 9; i++) {
@@ -409,6 +444,98 @@ export function drawObject(ctx, o, opts = {}) {
       for (let i = 0; i < o.count; i++) { ctx.beginPath(); ctx.moveTo(-w * 0.3, h * 0.3 + i * 4); ctx.lineTo(-w * 0.08, h * 0.3 + i * 4); ctx.stroke(); }
       break;
     }
+    case 'telescope': {
+      // brass telescope on a tripod, angled up-right; the star sparkles at
+      // the eyepiece follow 'count', the lens tint rotates with 'detail'
+      ctx.strokeStyle = '#8a5a30'; ctx.lineWidth = Math.max(2.5, w * 0.07);
+      ctx.beginPath(); ctx.moveTo(0, h * 0.08); ctx.lineTo(-w * 0.26, h * 0.48); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, h * 0.08); ctx.lineTo(w * 0.2, h * 0.48); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, h * 0.08); ctx.lineTo(w * 0.02, h * 0.48); ctx.stroke();
+      ctx.save(); ctx.rotate(-0.62);
+      ctx.fillStyle = c; rr(ctx, -w * 0.14, -h * 0.5, w * 0.28, h * 0.62, 4); ctx.fill();
+      ctx.fillStyle = dark; ctx.fillRect(-w * 0.17, -h * 0.52, w * 0.34, h * 0.12);
+      ctx.fillStyle = lite; ctx.fillRect(-w * 0.14, -h * 0.18, w * 0.28, h * 0.09);
+      ctx.fillRect(-w * 0.14, h * 0.02, w * 0.28, h * 0.07);
+      ctx.fillStyle = ['#9fd0ff', '#ffd98a', '#8fe3c0', '#e07fb0'][o.detail % 4];
+      ctx.beginPath(); ctx.arc(0, -h * 0.52, w * 0.1, 0, 7); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#f3ead8';
+      for (let i = 0; i < o.count; i++) {
+        const sx = w * 0.3 + (i % 2) * w * 0.12, sy = -h * 0.44 + i * h * 0.13;
+        ctx.beginPath(); ctx.arc(sx, sy, 2.2, 0, 7); ctx.fill();
+      }
+      break;
+    }
+    case 'orrery': {
+      // clockwork orrery: sun at centre, planet arms whose angles jump with
+      // 'detail'; the number of orbiting planets follows 'count'
+      ctx.strokeStyle = dark; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, -h * 0.06, w * 0.34, 0, 7); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, -h * 0.06, w * 0.2, 0, 7); ctx.stroke();
+      ctx.fillStyle = '#ffd24b';
+      ctx.beginPath(); ctx.arc(0, -h * 0.06, w * 0.1, 0, 7); ctx.fill();
+      const planets = ['#d95f4b', '#4ba3d9', '#7bc96f', '#b07fe0'];
+      const n = Math.min(4, o.count + 1);
+      for (let i = 0; i < n; i++) {
+        const ringR = i % 2 ? w * 0.2 : w * 0.34;
+        const a = o.detail * 1.7 + i * 2.2;
+        const px = Math.cos(a) * ringR, py = -h * 0.06 + Math.sin(a) * ringR * 0.92;
+        ctx.strokeStyle = 'rgba(232,179,75,0.7)'; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.moveTo(0, -h * 0.06); ctx.lineTo(px, py); ctx.stroke();
+        ctx.fillStyle = planets[(i + o.detail) % planets.length];
+        ctx.beginPath(); ctx.arc(px, py, w * (i % 2 ? 0.07 : 0.09), 0, 7); ctx.fill();
+      }
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.moveTo(-w * 0.22, h * 0.46); ctx.lineTo(w * 0.22, h * 0.46); ctx.lineTo(w * 0.1, h * 0.3); ctx.lineTo(-w * 0.1, h * 0.3); ctx.fill();
+      ctx.fillRect(-w * 0.04, h * 0.14, w * 0.08, h * 0.18);
+      break;
+    }
+    case 'hourglass': {
+      // hourglass: the sand level in the lower bulb falls as 'detail' rises;
+      // grain dots in the stream follow 'count'
+      ctx.fillStyle = dark;
+      ctx.fillRect(-w * 0.3, -h * 0.48, w * 0.6, h * 0.1);
+      ctx.fillRect(-w * 0.3, h * 0.38, w * 0.6, h * 0.1);
+      ctx.strokeStyle = dark; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(-w * 0.24, -h * 0.38); ctx.lineTo(-w * 0.24, h * 0.38); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(w * 0.24, -h * 0.38); ctx.lineTo(w * 0.24, h * 0.38); ctx.stroke();
+      ctx.fillStyle = 'rgba(232,227,213,0.9)';
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.2, -h * 0.36); ctx.lineTo(w * 0.2, -h * 0.36); ctx.lineTo(w * 0.05, 0); ctx.lineTo(w * 0.2, h * 0.36); ctx.lineTo(-w * 0.2, h * 0.36); ctx.lineTo(-w * 0.05, 0);
+      ctx.closePath(); ctx.fill();
+      const fallen = 0.25 + o.detail * 0.2; // 0.25 .. 0.85 of the sand has fallen
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.2, h * 0.36); ctx.lineTo(w * 0.2, h * 0.36);
+      ctx.lineTo(w * 0.05 + (1 - fallen) * w * 0.1, h * 0.36 - fallen * h * 0.3);
+      ctx.lineTo(-w * 0.05 - (1 - fallen) * w * 0.1, h * 0.36 - fallen * h * 0.3);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.2 + fallen * w * 0.13, -h * 0.36 + fallen * h * 0.2);
+      ctx.lineTo(w * 0.2 - fallen * w * 0.13, -h * 0.36 + fallen * h * 0.2);
+      ctx.lineTo(w * 0.05, 0); ctx.lineTo(-w * 0.05, 0);
+      ctx.fill();
+      ctx.fillStyle = dark;
+      for (let i = 0; i < o.count; i++) { ctx.beginPath(); ctx.arc((i % 2 ? 1.6 : -1.6), h * 0.06 + i * h * 0.07, 1.6, 0, 7); ctx.fill(); }
+      break;
+    }
+    case 'moonphase': {
+      // moon-phase dial: the lit phase advances with 'detail' (crescent to
+      // full), tick marks around the rim follow 'count'
+      ctx.fillStyle = dark; ctx.beginPath(); ctx.arc(0, -h * 0.04, w * 0.46, 0, 7); ctx.fill();
+      ctx.strokeStyle = c; ctx.lineWidth = w * 0.07; ctx.stroke();
+      ctx.fillStyle = '#16203a'; ctx.beginPath(); ctx.arc(0, -h * 0.04, w * 0.37, 0, 7); ctx.fill();
+      ctx.fillStyle = '#f3ead8'; ctx.beginPath(); ctx.arc(0, -h * 0.04, w * 0.3, 0, 7); ctx.fill();
+      ctx.fillStyle = '#16203a';
+      ctx.beginPath(); ctx.arc((1.5 - o.detail) * w * 0.16, -h * 0.04, w * 0.28, 0, 7); ctx.fill();
+      ctx.fillStyle = '#eaf4ff';
+      for (let i = 0; i < o.count; i++) {
+        const a = -2.4 + i * 0.9;
+        ctx.beginPath(); ctx.arc(Math.cos(a) * w * 0.4, -h * 0.04 + Math.sin(a) * w * 0.4, 2, 0, 7); ctx.fill();
+      }
+      ctx.fillStyle = c; ctx.fillRect(-w * 0.18, h * 0.36, w * 0.36, h * 0.1);
+      break;
+    }
     default: {
       ctx.fillStyle = c; rr(ctx, -w / 2, -h / 2, w, h, 5); ctx.fill();
     }
@@ -421,6 +548,34 @@ export function drawScene(ctx, scene, objects, opts = {}) {
   drawBackdrop(ctx, scene, opts);
   const sorted = objects.slice().sort((a, b) => a.y - b.y);
   for (const o of sorted) drawObject(ctx, o, opts);
+  if (opts.photo) drawPhotoGrade(ctx, opts.photoLabel || '');
+}
+
+// Photo of the Day grade (v3 daily variant): a warm sepia wash, a soft
+// vignette and a white print border with the date stamped in the corner —
+// drawn identically over both panels, so it can never hide or fake a diff.
+export function drawPhotoGrade(ctx, label) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(214,164,96,0.16)';
+  ctx.fillRect(0, 0, SCENE_W, SCENE_H);
+  const v = ctx.createRadialGradient(SCENE_W / 2, SCENE_H / 2, SCENE_W * 0.32, SCENE_W / 2, SCENE_H / 2, SCENE_W * 0.78);
+  v.addColorStop(0, 'rgba(40,24,8,0)');
+  v.addColorStop(1, 'rgba(40,24,8,0.34)');
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, SCENE_W, SCENE_H);
+  ctx.strokeStyle = 'rgba(245,238,221,0.95)';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, SCENE_W - 10, SCENE_H - 10);
+  ctx.strokeStyle = 'rgba(120,90,50,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(12, 12, SCENE_W - 24, SCENE_H - 24);
+  if (label) {
+    ctx.fillStyle = 'rgba(245,238,221,0.92)';
+    ctx.font = 'bold 15px Georgia, serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(label, SCENE_W - 22, SCENE_H - 20);
+  }
+  ctx.restore();
 }
 
 // Expanding burst that plays once when a difference is found: `t` runs

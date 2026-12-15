@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twinlight Atelier — Spot the Difference</title>
+<meta name="description" content="Twinlight Atelier: a spot-the-difference game. 6 scenes · 36 levels · 8 diff types · Campaign/Blitz/Zen/Daily/Endless · Mastery. Every difference is procedurally generated and fairness-tested.">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #120e22; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+  /* Read aloud, never shown: the status line screen readers announce. */
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Twinlight Atelier, a spot the difference game. Two near-identical pictures side by side: click a difference in either picture to mark it. Arrow keys move the keyboard finder, Enter marks, Tab switches picture, H asks for a hint."></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+<noscript>Twinlight Atelier needs JavaScript: the twin canvases are drawn and compared entirely in your browser, offline, with no network requests.</noscript>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

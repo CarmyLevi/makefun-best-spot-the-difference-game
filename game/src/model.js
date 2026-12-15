@@ -1,11 +1,17 @@
 // Twinlight Atelier — pure game model (no DOM). Seeded procedural scenes, controlled
 // mutations, tested fairness. Imported by the browser UI and by node --test alike.
 //
-// Systems line: 6 scenes · 36 levels · 8 diff types · 6 modes · 2P duel · mastery.
+// Systems line: 7 scenes · 42 levels · 8 diff types · 6 modes · 2P duel · scene
+// sound · daily variants.
 // V2 adds six painter-clockmaker props (palette, brush jar, wall clock, easel,
 // paint tube, sketch) with detail mutations (clock hands, brush counts, paint
 // colours), denser scenes (60-100 objects), a score breakdown, a pass-and-play
 // 2P duel, and a local Blitz leaderboard — all pure functions tested below.
+// V3 adds a seventh scene (the Clockmaker's Observatory: telescope, orrery,
+// hourglass, moon-phase dial) for a 42-level campaign, a per-scene WebAudio
+// sound profile (ambience scale + find/miss/hint notes, all pure data the UI
+// synthesises offline), weekly daily variants (Photo of the Day, Detail Day,
+// Rush Twin), and per-scene accuracy statistics.
 // Fairness guarantees enforced here and proven in tests/game.test.mjs:
 //   - every level has exactly N registered differences
 //   - no two differences overlap (centres at least MIN_DIFF_GAP apart)
@@ -52,16 +58,20 @@ export const DIFF_TYPES = ['remove', 'add', 'recolor', 'resize', 'flip', 'move',
 // colours rotate, easel paintings swap subject, tube labels restripe, sketches
 // redraw. They live in the hero Atelier (and sketches in the Library).
 export const ATELIER_TYPES = ['palette', 'brush', 'wallclock', 'easel', 'painttube', 'sketch'];
+// The four v3 observatory instruments. Each is asymmetric (flip shows) and
+// carries a detail mutation: the telescope's star count, the orrery's planet
+// positions, the hourglass sand level, the moon-phase dial's phase.
+export const OBSERVATORY_TYPES = ['telescope', 'orrery', 'hourglass', 'moonphase'];
 export const OBJECT_TYPES = [
   'clock', 'book', 'bottle', 'jar', 'gear', 'candle', 'frame', 'key', 'plant',
-  'globe', 'star', 'cup', 'lantern', 'hat', ...ATELIER_TYPES,
+  'globe', 'star', 'cup', 'lantern', 'hat', ...ATELIER_TYPES, ...OBSERVATORY_TYPES,
 ];
 
 export const SCENES = [
   { id: 'atelier', name: 'Twinlight Atelier', tag: 'the twin canvases shifted again',
     wall: ['#2c2440', '#1d1830'], floor: '#4a3423', accent: '#e8b34b', glow: '#ffd98a',
     types: ['palette', 'brush', 'wallclock', 'easel', 'painttube', 'sketch',
-      'clock', 'frame', 'bottle', 'jar', 'gear', 'candle', 'book', 'key', 'plant', 'globe', 'star', 'cup'],
+      'hourglass', 'telescope', 'clock', 'frame', 'bottle', 'jar', 'gear', 'candle', 'book', 'key', 'plant', 'globe', 'star', 'cup'],
     layout: 'atelier' },
   { id: 'library', name: 'The Candlelit Library', tag: 'someone reshelved the night',
     wall: ['#33241c', '#201510'], floor: '#3a2417', accent: '#d98e4a', glow: '#ffc98a',
@@ -83,6 +93,10 @@ export const SCENES = [
     wall: ['#3a2036', '#221224'], floor: '#3d2a20', accent: '#ff9d6b', glow: '#ffd98a',
     types: ['lantern', 'jar', 'star', 'bottle', 'hat', 'plant', 'cup', 'key', 'candle'],
     layout: 'stalls' },
+  { id: 'observatory', name: "The Clockmaker's Observatory", tag: 'the planets slipped a gear',
+    wall: ['#1c2a4a', '#0e1626'], floor: '#2c2a33', accent: '#9fd0ff', glow: '#cfe8ff',
+    types: ['telescope', 'orrery', 'hourglass', 'moonphase', 'globe', 'star', 'gear', 'clock', 'key', 'lantern', 'book', 'frame'],
+    layout: 'dome' },
 ];
 
 const PALETTE = ['#e8b34b', '#d95f4b', '#4ba3d9', '#7bc96f', '#b07fe0', '#e07fb0', '#4bd9c0', '#e8e3d5', '#d9824b', '#6f8fe0'];
@@ -98,6 +112,7 @@ export function zonesFor(layout) {
     case 'glass': return [shelf(130, 13), shelf(218, 14), shelf(306, 14), shelf(394, 13), shelf(472, 13), shelf(520, 11)];
     case 'platform': return [shelf(118, 13), shelf(204, 14), shelf(290, 14), shelf(376, 13), shelf(458, 13), shelf(518, 11)];
     case 'stalls': return [shelf(134, 13), shelf(222, 14), shelf(310, 14), shelf(398, 13), shelf(474, 13), shelf(520, 11)];
+    case 'dome': return [shelf(126, 13), shelf(212, 14), shelf(298, 15), shelf(384, 14), shelf(466, 13), shelf(520, 11)];
     default: return [shelf(150, 10), shelf(300, 11), shelf(450, 10)];
   }
 }
@@ -280,12 +295,16 @@ function applyDiff(r, scene, left, right, empties, target, type, diffId, ctx) {
 // Generation retries deterministically (seed + attempt stride) until every
 // fairness guarantee holds, so the guarantees are properties of the output,
 // not hopes about one lucky shuffle.
-export function buildLevel(sceneId, seed, diffCount, tier = 0) {
+// `typePool` optionally restricts which mutation kinds may appear (the
+// Detail Day daily variant uses only the subtle kinds). Fairness is still
+// enforced by the same retry loop, so a restricted pool can never produce
+// an unfair level — it can only take a few more deterministic attempts.
+export function buildLevel(sceneId, seed, diffCount, tier = 0, typePool = null) {
   for (let attempt = 0; attempt < 60; attempt++) {
-    const level = buildLevelOnce(sceneId, (seed + attempt * 7919) >>> 0, diffCount, tier);
+    const level = buildLevelOnce(sceneId, (seed + attempt * 7919) >>> 0, diffCount, tier, typePool);
     if (levelIsFair(level)) return level;
   }
-  return buildLevelOnce(sceneId, seed, diffCount, tier);
+  return buildLevelOnce(sceneId, seed, diffCount, tier, typePool);
 }
 
 export function levelIsFair(level) {
@@ -309,13 +328,13 @@ export function levelIsFair(level) {
   return true;
 }
 
-function buildLevelOnce(sceneId, seed, diffCount, tier = 0) {
+function buildLevelOnce(sceneId, seed, diffCount, tier = 0, typePool = null) {
   const { scene, objects, empties } = buildScene(sceneId, seed, tier);
   const r = rng(seed ^ 0x9e3779b9);
   const left = objects.map((o) => ({ ...o }));
   const right = objects.map((o) => ({ ...o }));
   const targets = chooseTargets(r, left, diffCount);
-  const types = shuffle(r, DIFF_TYPES);
+  const types = shuffle(r, typePool && typePool.length ? typePool : DIFF_TYPES);
   const diffs = [];
   const ctx = {
     reserved: new Set(targets.map((t) => t.id)),
@@ -408,7 +427,7 @@ export const PITY_MISSES = 6;
 export const PITY_STUCK_MS = 45000;
 
 // ---------- campaign & modes ----------
-export const CAMPAIGN_LEVELS = 36;
+export const CAMPAIGN_LEVELS = 42; // 7 scenes × 6 tiers
 export function campaignLevel(index) {
   const scene = SCENES[index % SCENES.length];
   const tier = Math.floor(index / SCENES.length); // 0..5
@@ -416,10 +435,32 @@ export function campaignLevel(index) {
   return { index, sceneId: scene.id, tier, diffs, seed: hashSeed(`campaign-${index}`) };
 }
 export function dailySeed(dateStr) { return hashSeed(`twinlight-daily-${dateStr}`); }
+// ---------- daily variants (v3): the daily twin changes character each week.
+// The variant is a pure function of the UTC date (whole weeks since the
+// epoch), so every player worldwide gets the same variant on the same day.
+export const DAILY_VARIANTS = [
+  { id: 'classic', name: 'Classic Twin', blurb: 'The plain daily twin: 7 differences, no tricks.',
+    diffs: 7, tier: 2, timed: false, seconds: 0, photo: false, typePool: null },
+  { id: 'photo', name: 'Photo of the Day', blurb: 'A warm print of the twin: sepia grade, dated frame, 8 differences.',
+    diffs: 8, tier: 2, timed: false, seconds: 0, photo: true, typePool: null },
+  { id: 'detail', name: 'Detail Day', blurb: 'Only subtle shifts today: details, colours, flips and sizes.',
+    diffs: 7, tier: 3, timed: false, seconds: 0, photo: false, typePool: ['detail', 'recolor', 'flip', 'resize'] },
+  { id: 'rush', name: 'Rush Twin', blurb: 'The twin against the clock: 6 differences in 90 seconds.',
+    diffs: 6, tier: 2, timed: true, seconds: 90, photo: false, typePool: null },
+];
+export function dailyVariant(dateStr) {
+  const days = Math.floor(Date.parse(`${dateStr}T00:00:00Z`) / 86400000);
+  const week = Math.floor(days / 7);
+  const idx = ((week % DAILY_VARIANTS.length) + DAILY_VARIANTS.length) % DAILY_VARIANTS.length;
+  return DAILY_VARIANTS[idx];
+}
 export function dailyLevel(dateStr) {
   const seed = dailySeed(dateStr);
   const scene = SCENES[seed % SCENES.length];
-  return buildLevel(scene.id, seed, 7, 2);
+  const variant = dailyVariant(dateStr);
+  const level = buildLevel(scene.id, seed, variant.diffs, variant.tier, variant.typePool);
+  level.variant = variant;
+  return level;
 }
 export const MODES = {
   campaign: { name: 'Campaign', timed: false, missPenalty: 'score' },
@@ -502,5 +543,55 @@ export const WORKSHOP = [
 export function workshopState(totalStars) {
   return WORKSHOP.map((w) => ({ ...w, done: totalStars >= w.stars }));
 }
-export const NUMBERS_LINE = '6 scenes · 36 levels · 8 diff types · 6 modes · 2P duel · Mastery';
+// ---------- per-scene sound profiles (v3) ----------
+// Pure data the UI synthesises with WebAudio (offline, no assets): each
+// scene has its own ambience scale, waveform and tempo, plus find/miss/hint
+// notes. Frequencies are Hz; `scale` is a pentatonic-ish ladder the
+// ambience walks, and a find climbs it as the streak grows.
+export const SCENE_SOUND = {
+  atelier:     { name: 'Atelier chimes',      wave: 'sine',     tempoMs: 2600, scale: [523.25, 587.33, 659.25, 783.99, 880.0],  miss: 146.83, hint: 659.25 },
+  library:     { name: 'Library hush',        wave: 'triangle', tempoMs: 3400, scale: [392.0, 440.0, 523.25, 587.33, 659.25],   miss: 130.81, hint: 523.25 },
+  kitchen:     { name: 'Kitchen clinks',      wave: 'square',   tempoMs: 2200, scale: [659.25, 739.99, 830.61, 987.77, 1108.7],  miss: 164.81, hint: 739.99 },
+  greenhouse:  { name: 'Glass Garden drops',  wave: 'sine',     tempoMs: 3000, scale: [440.0, 493.88, 587.33, 659.25, 739.99],   miss: 138.59, hint: 587.33 },
+  station:     { name: 'Station bells',       wave: 'triangle', tempoMs: 2800, scale: [349.23, 392.0, 466.16, 523.25, 622.25],   miss: 116.54, hint: 466.16 },
+  market:      { name: 'Market lanterns',     wave: 'sine',     tempoMs: 2400, scale: [493.88, 554.37, 659.25, 739.99, 830.61],  miss: 155.56, hint: 554.37 },
+  observatory: { name: 'Observatory bells',   wave: 'sine',     tempoMs: 3200, scale: [587.33, 659.25, 739.99, 880.0, 987.77],   miss: 123.47, hint: 880.0 },
+};
+export function sceneSound(sceneId) { return SCENE_SOUND[sceneId] || SCENE_SOUND.atelier; }
+// The two-note find chime for a scene: climbs the scene scale with the
+// current streak (capped at the top rung), so a hot streak literally
+// sounds higher. Deterministic and scene-specific.
+export function findChime(sceneId, streak = 1) {
+  const s = sceneSound(sceneId);
+  const i = Math.max(0, Math.min(s.scale.length - 2, streak - 1));
+  return [s.scale[i], s.scale[i + 1]];
+}
+// The next ambience note for a scene: a seeded walk over the scale (the
+// UI feeds it a rising counter), so the ambience is reproducible in tests.
+export function ambienceNote(sceneId, step) {
+  const s = sceneSound(sceneId);
+  const walk = [0, 2, 1, 3, 2, 4, 3, 1];
+  return s.scale[walk[((step % walk.length) + walk.length) % walk.length] % s.scale.length];
+}
+
+// ---------- per-scene accuracy statistics (v3) ----------
+// Pure aggregation the UI persists: every finished level records its finds
+// and misses against its scene, so the album can show where the keeper's
+// eye is sharpest. Returns a NEW stats object; the input is never mutated.
+export function recordSceneStats(stats, sceneId, found, misses) {
+  const next = { ...(stats || {}) };
+  const cur = next[sceneId] || { found: 0, misses: 0, played: 0 };
+  next[sceneId] = {
+    found: cur.found + Math.max(0, Math.floor(found) || 0),
+    misses: cur.misses + Math.max(0, Math.floor(misses) || 0),
+    played: cur.played + 1,
+  };
+  return next;
+}
+export function sceneAccuracy(stats, sceneId) {
+  const s = (stats || {})[sceneId];
+  if (!s || s.found + s.misses === 0) return null;
+  return Math.round(100 * s.found / (s.found + s.misses));
+}
+export const NUMBERS_LINE = '7 scenes · 42 levels · 8 diff types · 6 modes · 2P duel · scene sound · daily variants';
 

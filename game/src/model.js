@@ -1,8 +1,16 @@
 // Twinlight Atelier — pure game model (no DOM). Seeded procedural scenes, controlled
 // mutations, tested fairness. Imported by the browser UI and by node --test alike.
 //
-// Systems line: 7 scenes · 42 levels · 8 diff types · 6 modes · 2P duel · scene
-// sound · daily variants.
+// Systems line: 8 scenes · 48 levels · 8 diff types · 7 modes · Blink Compare ·
+// 2P duel · scene sound.
+// V4 adds an eighth scene (the Twin Harbor: lighthouse, sailboat, anchor,
+// buoy) for a 48-level campaign, a Blink Compare tool (the right panel
+// alternates original/shifted so differences flicker, with a manual hold
+// and a reduced-motion-safe still mode), an Expert mode (no hints, a tight
+// 75-second clock, −8s misses, +25/find bonus), a campaign-map state model
+// (per-scene stars, unlock progression, next node), colorblind-safe found
+// markers (shape + number, never colour alone), and a pure keyboard-finder
+// step function the UI and tests share.
 // V2 adds six painter-clockmaker props (palette, brush jar, wall clock, easel,
 // paint tube, sketch) with detail mutations (clock hands, brush counts, paint
 // colours), denser scenes (60-100 objects), a score breakdown, a pass-and-play
@@ -62,9 +70,15 @@ export const ATELIER_TYPES = ['palette', 'brush', 'wallclock', 'easel', 'painttu
 // carries a detail mutation: the telescope's star count, the orrery's planet
 // positions, the hourglass sand level, the moon-phase dial's phase.
 export const OBSERVATORY_TYPES = ['telescope', 'orrery', 'hourglass', 'moonphase'];
+// The four v4 harbor objects. Each is asymmetric (flip shows) and carries a
+// detail mutation: the lighthouse beam swings, the sailboat's flag count and
+// sail stripe change, the anchor's rope coils multiply, the buoy's stripes
+// and bell shift.
+export const HARBOR_TYPES = ['lighthouse', 'sailboat', 'anchor', 'buoy'];
 export const OBJECT_TYPES = [
   'clock', 'book', 'bottle', 'jar', 'gear', 'candle', 'frame', 'key', 'plant',
   'globe', 'star', 'cup', 'lantern', 'hat', ...ATELIER_TYPES, ...OBSERVATORY_TYPES,
+  ...HARBOR_TYPES,
 ];
 
 export const SCENES = [
@@ -97,6 +111,10 @@ export const SCENES = [
     wall: ['#1c2a4a', '#0e1626'], floor: '#2c2a33', accent: '#9fd0ff', glow: '#cfe8ff',
     types: ['telescope', 'orrery', 'hourglass', 'moonphase', 'globe', 'star', 'gear', 'clock', 'key', 'lantern', 'book', 'frame'],
     layout: 'dome' },
+  { id: 'harbor', name: 'The Twin Harbor', tag: 'the tide brought two of everything',
+    wall: ['#173a4d', '#0b2233'], floor: '#3d2f22', accent: '#ffb37f', glow: '#ffe3b3',
+    types: ['lighthouse', 'sailboat', 'anchor', 'buoy', 'lantern', 'star', 'bottle', 'jar', 'key', 'frame', 'cup', 'hat'],
+    layout: 'harbor' },
 ];
 
 const PALETTE = ['#e8b34b', '#d95f4b', '#4ba3d9', '#7bc96f', '#b07fe0', '#e07fb0', '#4bd9c0', '#e8e3d5', '#d9824b', '#6f8fe0'];
@@ -113,6 +131,7 @@ export function zonesFor(layout) {
     case 'platform': return [shelf(118, 13), shelf(204, 14), shelf(290, 14), shelf(376, 13), shelf(458, 13), shelf(518, 11)];
     case 'stalls': return [shelf(134, 13), shelf(222, 14), shelf(310, 14), shelf(398, 13), shelf(474, 13), shelf(520, 11)];
     case 'dome': return [shelf(126, 13), shelf(212, 14), shelf(298, 15), shelf(384, 14), shelf(466, 13), shelf(520, 11)];
+    case 'harbor': return [shelf(124, 13), shelf(210, 14), shelf(296, 15), shelf(382, 14), shelf(464, 13), shelf(520, 11)];
     default: return [shelf(150, 10), shelf(300, 11), shelf(450, 10)];
   }
 }
@@ -391,11 +410,13 @@ export function starsFor(misses, hintsUsed) {
 // The result-screen breakdown: every component of the score, the accuracy,
 // and why the star count landed where it did. `total` is scoreFor() by
 // construction, so the screen can never disagree with the HUD.
-export function scoreBreakdown(found, misses, hintsUsed, streak = 0, elapsedSec = 0) {
+export function scoreBreakdown(found, misses, hintsUsed, streak = 0, elapsedSec = 0, expert = false) {
   const foundPts = found * 100;
   const streakPts = streak * 15;
   const missPenalty = misses * 25;
   const hintPenalty = hintsUsed * 40;
+  // Expert pays +25 per find for hunting without hints against a tight clock.
+  const expertBonus = expert ? found * 25 : 0;
   const stars = starsFor(misses, hintsUsed);
   const starReason = stars === 3
     ? '3 stars: at most one miss and no hints — clean hunt.'
@@ -407,8 +428,8 @@ export function scoreBreakdown(found, misses, hintsUsed, streak = 0, elapsedSec 
   const clicks = found + misses;
   return {
     found, misses, hintsUsed, streak,
-    foundPts, streakPts, missPenalty, hintPenalty,
-    total: scoreFor(found, misses, hintsUsed, streak),
+    foundPts, streakPts, missPenalty, hintPenalty, expertBonus,
+    total: scoreFor(found, misses, hintsUsed, streak) + expertBonus,
     accuracy: clicks ? Math.round(100 * found / clicks) : 100,
     elapsedSec: Math.max(0, Math.round(elapsedSec)),
     stars, starReason,
@@ -427,7 +448,7 @@ export const PITY_MISSES = 6;
 export const PITY_STUCK_MS = 45000;
 
 // ---------- campaign & modes ----------
-export const CAMPAIGN_LEVELS = 42; // 7 scenes × 6 tiers
+export const CAMPAIGN_LEVELS = 48; // 8 scenes × 6 tiers
 export function campaignLevel(index) {
   const scene = SCENES[index % SCENES.length];
   const tier = Math.floor(index / SCENES.length); // 0..5
@@ -469,8 +490,92 @@ export const MODES = {
   daily: { name: 'Daily', timed: false, missPenalty: 'score' },
   endless: { name: 'Endless', timed: true, seconds: 90, missPenalty: 'time', missSeconds: 5 },
   mastery: { name: 'Mastery', timed: false, missPenalty: 'score' },
+  expert: { name: 'Expert', timed: true, seconds: 75, missPenalty: 'time', missSeconds: 8, hints: false, diffs: 9, tier: 4, bonusPerFind: 25 },
   duel: { name: '2P Duel', timed: false, missPenalty: 'turn', players: 2 },
 };
+// Expert hunts with no hint system at all: no hint button, no pity hints.
+export function hintsAllowed(modeId) {
+  const m = MODES[modeId];
+  return !m || m.hints !== false;
+}
+export function expertBonusFor(found, modeId) {
+  const m = MODES[modeId];
+  return m && m.bonusPerFind ? Math.max(0, Math.floor(found) || 0) * m.bonusPerFind : 0;
+}
+
+// ---------- Blink Compare (v4) ----------
+// The pro spot-the-difference technique: one panel alternates between the
+// original and the shifted twin, so every difference visibly flickers.
+// Pure phase function the UI samples each frame:
+//   - held (mouse/key held on the Blink control) -> always 'original',
+//     so releasing the hold is a manual blink;
+//   - reducedMotion -> never auto-flickers ('shifted', the normal view);
+//   - otherwise alternate every BLINK_INTERVAL_MS, starting on 'shifted'.
+export const BLINK_INTERVAL_MS = 500;
+export function blinkSideAt(elapsedMs, opts = {}) {
+  if (opts.held) return 'original';
+  if (!opts.auto || opts.reducedMotion) return 'shifted';
+  const t = Math.max(0, Math.floor(elapsedMs) || 0);
+  return Math.floor(t / BLINK_INTERVAL_MS) % 2 === 0 ? 'shifted' : 'original';
+}
+
+// ---------- keyboard finder (v4, pure) ----------
+// One key press -> new finder + optional action. Arrows move (Shift = fast
+// step), Tab switches panel, Enter/Space marks. The finder is clamped to
+// the scene, so keyboard play can reach every pixel a mouse can.
+export function finderStep(finder, key, shift = false) {
+  const next = { panel: finder.panel ? 1 : 0, x: finder.x, y: finder.y };
+  const step = shift ? 24 : 8;
+  let action = null;
+  if (key === 'ArrowLeft') next.x = Math.max(0, next.x - step);
+  else if (key === 'ArrowRight') next.x = Math.min(SCENE_W, next.x + step);
+  else if (key === 'ArrowUp') next.y = Math.max(0, next.y - step);
+  else if (key === 'ArrowDown') next.y = Math.min(SCENE_H, next.y + step);
+  else if (key === 'Tab') { next.panel = 1 - next.panel; action = 'switch'; }
+  else if (key === 'Enter' || key === ' ') action = 'mark';
+  return { finder: next, action };
+}
+
+// ---------- colorblind-safe found markers (v4) ----------
+// A found difference is never marked by colour alone: each find (in find
+// order) gets a distinct badge shape plus its number, drawn on a white
+// disc with a dark outline, readable under every colour-vision type.
+export const MARKER_SHAPES = ['diamond', 'triangle', 'square', 'cross', 'pentagon', 'hexagon', 'star', 'bar'];
+export function markerFor(order) {
+  const i = Math.max(0, Math.floor(order) || 0);
+  return { shape: MARKER_SHAPES[i % MARKER_SHAPES.length], label: i + 1 };
+}
+
+// ---------- campaign map state (v4) ----------
+// The map the atelier screen draws: every node with its scene, tier, stars
+// and lock state, the next node to play, and per-scene star totals. Pure:
+// the same save always draws the same map.
+export function campaignMapState(stars = {}, unlocked = 1) {
+  const nodes = [];
+  let totalStars = 0, completed = 0, nextIndex = -1;
+  for (let i = 0; i < CAMPAIGN_LEVELS; i++) {
+    const c = campaignLevel(i);
+    const s = Math.max(0, Math.min(3, Math.floor(stars[i]) || 0));
+    const locked = i + 1 > unlocked;
+    if (s > 0) completed++;
+    totalStars += s;
+    if (nextIndex < 0 && !locked && s === 0) nextIndex = i;
+    nodes.push({ index: i, sceneId: c.sceneId, tier: c.tier, stars: s, locked, current: false });
+  }
+  if (nextIndex < 0 && unlocked >= 1) nextIndex = Math.min(CAMPAIGN_LEVELS - 1, unlocked - 1);
+  if (nodes[nextIndex]) nodes[nextIndex].current = true;
+  const perScene = SCENES.map((sc) => {
+    const mine = nodes.filter((n) => n.sceneId === sc.id);
+    return {
+      sceneId: sc.id,
+      stars: mine.reduce((a, n) => a + n.stars, 0),
+      max: mine.length * 3,
+      cleared: mine.filter((n) => n.stars > 0).length,
+      levels: mine.length,
+    };
+  });
+  return { nodes, totalStars, maxStars: CAMPAIGN_LEVELS * 3, completed, nextIndex, perScene };
+}
 
 // ---------- 2P pass-and-play duel ----------
 // Two players share one screen and take turns clicking. A find scores
@@ -556,6 +661,7 @@ export const SCENE_SOUND = {
   station:     { name: 'Station bells',       wave: 'triangle', tempoMs: 2800, scale: [349.23, 392.0, 466.16, 523.25, 622.25],   miss: 116.54, hint: 466.16 },
   market:      { name: 'Market lanterns',     wave: 'sine',     tempoMs: 2400, scale: [493.88, 554.37, 659.25, 739.99, 830.61],  miss: 155.56, hint: 554.37 },
   observatory: { name: 'Observatory bells',   wave: 'sine',     tempoMs: 3200, scale: [587.33, 659.25, 739.99, 880.0, 987.77],   miss: 123.47, hint: 880.0 },
+  harbor:      { name: 'Harbor foghorns',     wave: 'triangle', tempoMs: 3600, scale: [329.63, 392.0, 493.88, 587.33, 659.25],   miss: 110.0,  hint: 493.88 },
 };
 export function sceneSound(sceneId) { return SCENE_SOUND[sceneId] || SCENE_SOUND.atelier; }
 // The two-note find chime for a scene: climbs the scene scale with the
@@ -593,5 +699,5 @@ export function sceneAccuracy(stats, sceneId) {
   if (!s || s.found + s.misses === 0) return null;
   return Math.round(100 * s.found / (s.found + s.misses));
 }
-export const NUMBERS_LINE = '7 scenes · 42 levels · 8 diff types · 6 modes · 2P duel · scene sound · daily variants';
+export const NUMBERS_LINE = '8 scenes · 48 levels · 8 diff types · 7 modes · Blink Compare · 2P duel · scene sound';
 

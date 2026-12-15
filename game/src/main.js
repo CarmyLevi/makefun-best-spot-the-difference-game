@@ -1,17 +1,24 @@
 // Twinlight Atelier — spot the difference. UI, modes, input, sound, persistence.
-// 7 scenes · 42 levels · 8 diff types · 6 modes · 2P duel · scene sound · daily variants
+// 8 scenes · 48 levels · 8 diff types · 7 modes · Blink Compare · 2P duel · scene sound
 // V2: painter-clockmaker props, level transitions, gold-ring find bursts,
 // score breakdowns, a local Blitz leaderboard, and pass-and-play 2P duel.
 // V3: the Clockmaker's Observatory (7th scene, 42-level campaign), per-scene
 // WebAudio ambience + chimes (offline synth, starts after the first user
 // gesture, ambience rests under reduced motion), weekly daily variants
 // (Photo of the Day / Detail Day / Rush Twin), and per-scene accuracy stats.
+// V4: the Twin Harbor (8th scene, 48-level campaign map with a winding
+// path, scene columns and per-scene progress), Blink Compare (the right
+// panel alternates original/shifted; hold B to peek at the original;
+// reduced motion disables the auto-flicker), Expert mode (no hints, 75s
+// clock, −8s misses, +25/find), colorblind-safe shape+number markers, and
+// full keyboard play through the pure finderStep model function.
 import {
   SCENES, SCENE_W, SCENE_H, buildLevel, campaignLevel, dailyLevel, dailySeed, dailyVariant,
   hitTest, scoreFor, starsFor, scoreBreakdown, pickHint, workshopState, MODES, NUMBERS_LINE,
   PITY_MISSES, PITY_STUCK_MS, hashSeed, CAMPAIGN_LEVELS,
   newDuel, duelApplyClick, duelWinner, addBlitzScore, blitzQualifies, sanitizeInitials,
   sceneSound, findChime, ambienceNote, recordSceneStats, sceneAccuracy,
+  hintsAllowed, expertBonusFor, blinkSideAt, finderStep, markerFor, campaignMapState,
 } from './model.js';
 import { drawScene, drawRing, drawRingBurst } from './render.js';
 
@@ -25,10 +32,11 @@ const SHOT = params.get('shot');
 const SHOT_SEED = Number(params.get('seed') || 7);
 
 // ---------- persistence ----------
-const SAVE_KEY = 'twinlight-atelier-v3';
+const SAVE_KEY = 'twinlight-atelier-v4';
 function loadSave() {
   try {
     return JSON.parse(localStorage.getItem(SAVE_KEY))
+      || JSON.parse(localStorage.getItem('twinlight-atelier-v3'))
       || JSON.parse(localStorage.getItem('twinlight-atelier-v2'))
       || JSON.parse(localStorage.getItem('twinlight-atelier-v1')) || {};
   } catch { return {}; }
@@ -37,8 +45,8 @@ const save = Object.assign({
   stars: {}, unlocked: 1, daily: {}, streak: 0, lastDaily: '',
   stats: { found: 0, misses: 0, played: 0, bestStreak: 0 },
   sceneStats: {},
-  muted: false, contrast: false, reducedMotion: false,
-  blitzBoard: [], initials: 'AAA',
+  muted: false, contrast: false, reducedMotion: false, colorblind: true,
+  blitzBoard: [], initials: 'AAA', expertBest: 0,
 }, loadSave());
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* private mode */ } }
 const totalStars = () => Object.values(save.stars).reduce((a, b) => a + b, 0);
@@ -108,6 +116,7 @@ const G = {
   missFlash: null, findPulse: 0, endlessRound: 0, dailyDate: '', shareSeq: [],
   duel: null, findTimes: {}, transAt: -10000, transTitle: '', variant: null,
   breakdown: null, pendingBlitz: null, enteringInitials: false, initialsDraft: '',
+  findOrder: [], blinkAuto: false, blinkHeld: false, blinkStartedAt: 0,
 };
 function now() { return SHOT ? 100000 : performance.now(); }
 
@@ -118,6 +127,7 @@ function startLevel(mode, opts = {}) {
   G.zoom = 1; G.panX = 0; G.panY = 0; G.shareSeq = [];
   G.duel = mode === 'duel' ? newDuel() : null;
   G.variant = null;
+  G.findOrder = []; G.blinkAuto = false; G.blinkHeld = false; G.blinkStartedAt = now();
   ambStep = 0; lastAmbAt = 0;
   G.findTimes = {}; G.breakdown = null; G.pendingBlitz = null; G.enteringInitials = false;
   const tools = workshopState(totalStars()).filter((w) => w.done && w.tool);
@@ -146,6 +156,11 @@ function startLevel(mode, opts = {}) {
     G.sceneId = opts.sceneId || 'atelier';
     const seed = hashSeed(`duel-${G.sceneId}-${opts.salt || 5}`);
     G.level = buildLevel(G.sceneId, seed, 7, 2);
+  } else if (mode === 'expert') {
+    // Expert: 9 differences at tier 4, 75-second clock, no hints at all.
+    G.sceneId = opts.sceneId || 'harbor';
+    const seed = hashSeed(`expert-${G.sceneId}-${opts.salt || 11}`);
+    G.level = buildLevel(G.sceneId, seed, MODES.expert.diffs, MODES.expert.tier);
   } else { // blitz / zen
     G.sceneId = opts.sceneId || 'atelier';
     const seed = hashSeed(`${mode}-${G.sceneId}-${opts.salt || 3}`);
@@ -163,7 +178,9 @@ function startLevel(mode, opts = {}) {
     : mode === 'daily' && G.variant
       ? `DAILY · ${G.variant.name.toUpperCase()} — ${G.level.scene.name.toUpperCase()}`
       : `${MODES[mode].name.toUpperCase()} — ${G.level.scene.name.toUpperCase()}`;
-  announce(mode === 'duel'
+  announce(mode === 'expert'
+    ? `${G.level.scene.name}. Expert hunt: ${G.level.diffCount} differences in ${MODES.expert.seconds} seconds, no hints, misses cost ${MODES.expert.missSeconds} seconds. Blink Compare is on the Blink button or hold B.`
+    : mode === 'duel'
     ? `${G.level.scene.name}. Two-player duel: Player 1 starts. A find keeps the turn; a miss passes it.`
     : mode === 'daily' && G.variant
       ? `${G.level.scene.name}. Daily variant: ${G.variant.name}. ${G.variant.blurb} Find ${G.level.diffCount} differences.`
@@ -181,6 +198,7 @@ function tryClick(sx, sy) {
   if (G.mode === 'duel') { tryDuelClick(id, sx, sy); return; }
   if (id >= 0 && !G.found.has(id)) {
     G.found.add(id);
+    G.findOrder.push(id);
     G.findTimes[id] = now();
     G.streak++; G.bestStreakRun = Math.max(G.bestStreakRun, G.streak);
     G.lastFindAt = now(); G.findPulse = now();
@@ -197,7 +215,7 @@ function tryClick(sx, sy) {
     if (cfg.missPenalty === 'time') G.timeLeft = Math.max(0, G.timeLeft - cfg.missSeconds);
     else if (isTimed()) G.timeLeft = Math.max(0, G.timeLeft - 5); // Rush Twin miss: −5s
     announce(`Not a difference. ${G.level.diffCount - G.found.size} remain.`);
-    if (G.misses > 0 && G.misses % PITY_MISSES === 0) grantPityHint();
+    if (hintsAllowed(G.mode) && G.misses > 0 && G.misses % PITY_MISSES === 0) grantPityHint();
   }
 }
 // 2P pass-and-play: the pure duel rules live in model.js; here we only
@@ -207,6 +225,7 @@ function tryDuelClick(id, sx, sy) {
   if (res.event === 'already') return;
   if (res.event === 'found') {
     G.found.add(id);
+    G.findOrder.push(id);
     G.findTimes[id] = now();
     G.lastFindAt = now(); G.findPulse = now();
     sfx.found(G.duel.streaks[res.player]);
@@ -219,6 +238,7 @@ function tryDuelClick(id, sx, sy) {
   }
 }
 function grantPityHint() {
+  if (!hintsAllowed(G.mode)) return; // Expert never receives pity hints
   const h = pickHint(G.level, G.found, 1);
   if (!h) return;
   G.hintInfo = h; G.hintStage = 1; G.hintUntil = now() + 4000;
@@ -226,6 +246,7 @@ function grantPityHint() {
 }
 function useHint() {
   if (screen !== 'play' || G.over) return;
+  if (!hintsAllowed(G.mode)) { announce('Expert hunts without hints — Blink Compare (Blink button, or hold B) is your tool.'); return; }
   if (G.mode === 'duel') {
     // duel hint: stage-1 quadrant glow for the current player, turn passes
     const h = pickHint(G.level, G.found, 1);
@@ -248,7 +269,8 @@ function useHint() {
 }
 function finishLevel(won) {
   G.over = true; G.won = won;
-  G.breakdown = scoreBreakdown(G.found.size, G.misses, G.hintsUsed, G.bestStreakRun, elapsed());
+  G.breakdown = scoreBreakdown(G.found.size, G.misses, G.hintsUsed, G.bestStreakRun, elapsed(), G.mode === 'expert');
+  if (G.mode === 'expert') save.expertBest = Math.max(save.expertBest || 0, G.breakdown.total);
   if (G.mode === 'blitz') {
     const score = G.breakdown.total;
     if (blitzQualifies(save.blitzBoard, score)) {
@@ -327,7 +349,19 @@ function header(title, sub) {
 }
 
 // ---------- play screen ----------
+// Blink Compare: while active the RIGHT panel alternates between the
+// original and the shifted twin in the same frame position, so every
+// difference flickers. Holding B pins it to the original (manual blink);
+// reduced motion disables the auto-flicker but the hold still works.
+function blinkSide() {
+  return blinkSideAt(now() - G.blinkStartedAt, {
+    held: G.blinkHeld, auto: G.blinkAuto, reducedMotion: save.reducedMotion,
+  });
+}
+function blinkActive() { return G.blinkAuto || G.blinkHeld; }
 function drawPanel(px, objects, isRight) {
+  const side = isRight && blinkActive() ? blinkSide() : 'shifted';
+  const shown = isRight && side === 'original' ? G.level.left : objects;
   ctx.save();
   ctx.beginPath(); ctx.roundRect(px, PANEL.y, PANEL.w, PANEL.h, 12); ctx.clip();
   ctx.translate(px, PANEL.y);
@@ -336,7 +370,7 @@ function drawPanel(px, objects, isRight) {
   ctx.translate(SCENE_W / 2 + G.panX, SCENE_H / 2 + G.panY);
   ctx.scale(G.zoom, G.zoom);
   ctx.translate(-SCENE_W / 2 - G.panX, -SCENE_H / 2 - G.panY);
-  drawScene(ctx, G.level.scene, objects, {
+  drawScene(ctx, G.level.scene, shown, {
     contrast: save.contrast,
     photo: G.mode === 'daily' && G.variant && G.variant.photo,
     photoLabel: `PHOTO OF THE DAY · ${G.dailyDate}`,
@@ -356,8 +390,9 @@ function drawPanel(px, objects, isRight) {
     if (!G.found.has(d.id)) continue;
     const age = now() - (G.findTimes[d.id] ?? -10000);
     const spring = save.reducedMotion || age >= 350 ? 1 : 0.55 + 0.45 * (1 - Math.pow(1 - age / 350, 3));
+    const marker = save.colorblind ? markerFor(Math.max(0, G.findOrder.indexOf(d.id))) : null;
     for (const z of d.zones) {
-      drawRing(ctx, z.x, z.y, z.r * 0.82 * spring, pulse);
+      drawRing(ctx, z.x, z.y, z.r * 0.82 * spring, pulse, marker);
       if (!save.reducedMotion && age >= 0 && age < 700) drawRingBurst(ctx, z.x, z.y, z.r * 0.82, age / 700);
     }
   }
@@ -381,6 +416,17 @@ function drawPanel(px, objects, isRight) {
   ctx.strokeStyle = '#e8b34b'; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.roundRect(px, PANEL.y, PANEL.w, PANEL.h, 12); ctx.stroke();
   text(isRight ? 'THE SHIFTED TWIN' : 'THE ORIGINAL', px + PANEL.w / 2, PANEL.y - 12, 15, '#cbbf9f', 'center', true);
+  if (isRight && blinkActive()) {
+    // Blink state chip: shape + words, readable without colour cues
+    const label = side === 'original' ? 'BLINK COMPARE · SHOWING ORIGINAL' : 'BLINK COMPARE · SHOWING SHIFTED';
+    ctx.fillStyle = 'rgba(10,8,20,0.88)';
+    ctx.beginPath(); ctx.roundRect(px + PANEL.w / 2 - 170, PANEL.y + 12, 340, 34, 9); ctx.fill();
+    ctx.strokeStyle = '#7fe3ff'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#7fe3ff';
+    const bx = px + PANEL.w / 2 - 148, by = PANEL.y + 29;
+    ctx.beginPath(); ctx.moveTo(bx, by - 7); ctx.lineTo(bx + 7, by); ctx.lineTo(bx, by + 7); ctx.lineTo(bx - 7, by); ctx.fill();
+    text(label, px + PANEL.w / 2 + 10, PANEL.y + 35, 15, '#f3ead8', 'center', true);
+  }
 }
 function drawMagnifier() {
   if (!G.magnifier || screen !== 'play') return;
@@ -398,7 +444,8 @@ function drawMagnifier() {
   ctx.translate(G.mouse.x, G.mouse.y);
   ctx.scale(2.2 * SCALE * G.zoom, 2.2 * SCALE * G.zoom);
   ctx.translate(-s.x, -s.y);
-  drawScene(ctx, G.level.scene, inLeft ? G.level.left : G.level.right, {
+  const magObjects = inLeft || (blinkActive() && blinkSide() === 'original') ? G.level.left : G.level.right;
+  drawScene(ctx, G.level.scene, magObjects, {
     contrast: save.contrast,
     photo: G.mode === 'daily' && G.variant && G.variant.photo,
     photoLabel: `PHOTO OF THE DAY · ${G.dailyDate}`,
@@ -441,8 +488,15 @@ function drawPlay() {
     }
     text(`Elapsed ${timeStr} · find keeps the turn, miss passes it`, W - 36, 122, 14, '#9a8d6d', 'right');
   } else {
-    text(`Score ${scoreFor(G.found.size, G.misses, G.hintsUsed, G.bestStreakRun)}`, W - 36, 46, 22, '#f3ead8', 'right', true);
+    const liveScore = scoreFor(G.found.size, G.misses, G.hintsUsed, G.bestStreakRun) + expertBonusFor(G.found.size, G.mode);
+    text(`Score ${liveScore}`, W - 36, 46, 22, '#f3ead8', 'right', true);
     text(`Streak ×${G.streak} · Misses ${G.misses} · ${isTimed() ? 'Time' : 'Elapsed'} ${timeStr}`, W - 36, 76, 17, '#cbbf9f', 'right');
+    if (G.mode === 'expert') {
+      ctx.fillStyle = 'rgba(255,107,94,0.2)';
+      ctx.beginPath(); ctx.roundRect(W - 376, 88, 340, 30, 8); ctx.fill();
+      ctx.strokeStyle = '#ff9d6b'; ctx.lineWidth = 1.5; ctx.stroke();
+      text(`EXPERT · NO HINTS · MISS −${MODES.expert.missSeconds}s · +${MODES.expert.bonusPerFind}/FIND`, W - 206, 109, 13.5, '#ffb37f', 'center', true);
+    }
   }
   drawPanel(PANEL.lx, G.level.left, false);
   drawPanel(PANEL.rx, G.level.right, true);
@@ -450,14 +504,23 @@ function drawPlay() {
   // controls row
   const by = PANEL.y + PANEL.h + 14;
   const hintsLeft = Math.max(0, G.hintSlots - G.hintsUsed);
-  button(36, by, 170, 44, G.mode === 'duel' ? 'Hint (passes turn)' : `Hint (${hintsLeft})`, useHint, { primary: G.mode === 'duel' || hintsLeft > 0 });
-  button(216, by, 120, 44, G.magnifier ? 'Lens: on' : 'Lens', () => { G.magnifier = !G.magnifier; });
-  button(346, by, 120, 44, `Zoom ${G.zoom.toFixed(1)}×`, () => { G.zoom = G.zoom >= 2 ? 1 : G.zoom + 0.5; if (G.zoom === 1) { G.panX = 0; G.panY = 0; } });
-  button(476, by, 110, 44, save.muted ? 'Unmute' : 'Mute', () => { save.muted = !save.muted; persist(); });
-  button(596, by, 140, 44, save.contrast ? 'Contrast: on' : 'Contrast', () => { save.contrast = !save.contrast; persist(); });
-  button(746, by, 150, 44, 'Restart', () => startLevel(G.mode, { index: G.levelIndex, sceneId: G.sceneId, round: G.endlessRound, date: G.dailyDate }));
-  button(906, by, 120, 44, 'Menu', () => { screen = 'menu'; });
-  text('Click either panel · Arrows+Enter · Tab · drag pans', W - 36, by - 2, 11.5, '#9a8d6d', 'right');
+  const expert = G.mode === 'expert';
+  button(36, by, 150, 44, expert ? 'No hints (Expert)' : G.mode === 'duel' ? 'Hint (passes turn)' : `Hint (${hintsLeft})`, useHint, { primary: !expert && (G.mode === 'duel' || hintsLeft > 0), size: expert ? 13 : 16 });
+  button(196, by, 170, 44, G.blinkAuto ? 'Blink: ON' : 'Blink Compare', () => {
+    G.blinkAuto = !G.blinkAuto;
+    G.blinkStartedAt = now();
+    announce(G.blinkAuto
+      ? (save.reducedMotion ? 'Blink Compare on. Reduced motion is on, so hold B to peek at the original instead of auto-flicker.' : 'Blink Compare on: the right panel alternates original and shifted. Hold B to pin the original.')
+      : 'Blink Compare off.');
+  }, { primary: G.blinkAuto, size: 15 });
+  button(376, by, 100, 44, G.magnifier ? 'Lens: on' : 'Lens', () => { G.magnifier = !G.magnifier; });
+  button(486, by, 110, 44, `Zoom ${G.zoom.toFixed(1)}×`, () => { G.zoom = G.zoom >= 2 ? 1 : G.zoom + 0.5; if (G.zoom === 1) { G.panX = 0; G.panY = 0; } });
+  button(606, by, 90, 44, save.muted ? 'Unmute' : 'Mute', () => { save.muted = !save.muted; persist(); });
+  button(706, by, 120, 44, save.contrast ? 'Contrast: on' : 'Contrast', () => { save.contrast = !save.contrast; persist(); }, { size: 14 });
+  button(836, by, 150, 44, save.colorblind ? 'Markers: shape+no.' : 'Markers: gold only', () => { save.colorblind = !save.colorblind; persist(); announce(save.colorblind ? 'Found markers now show a shape badge and number, readable without colour cues.' : 'Found markers are plain gold rings.'); }, { size: 12.5 });
+  button(996, by, 110, 44, 'Restart', () => startLevel(G.mode, { index: G.levelIndex, sceneId: G.sceneId, round: G.endlessRound, date: G.dailyDate }));
+  button(1116, by, 128, 44, 'Menu', () => { screen = 'menu'; });
+  text('Click either panel · Arrows+Enter/Space · Tab switches · hold B = Blink peek · drag pans', W - 36, by - 2, 11.5, '#9a8d6d', 'right');
   drawTransition();
   if (G.over) drawWinOverlay();
 }
@@ -513,7 +576,7 @@ function drawWinOverlay() {
   ctx.fillStyle = 'rgba(10,8,20,0.72)'; ctx.fillRect(0, 0, W, H);
   const px = W / 2 - 390, py = 168, pw = 780, ph = 452;
   panel(px, py, pw, ph);
-  const b = G.breakdown || scoreBreakdown(G.found.size, G.misses, G.hintsUsed, G.bestStreakRun, elapsed());
+  const b = G.breakdown || scoreBreakdown(G.found.size, G.misses, G.hintsUsed, G.bestStreakRun, elapsed(), G.mode === 'expert');
   if (G.mode === 'duel' && G.duel) {
     const winner = duelWinner(G.duel, G.level.diffCount);
     text(winner === -1 ? 'A PERFECT DRAW' : `PLAYER ${winner + 1} WINS THE DUEL`, W / 2, py + 58, 34, '#ffd98a', 'center', true);
@@ -535,10 +598,10 @@ function drawWinOverlay() {
     const lx = px + 44, lw = 350;
     text('SCORE BREAKDOWN', lx, py + 148, 17, '#ffd98a', 'left', true);
     const rows = [
-      [`Found ${b.found} × 100`, `+${b.foundPts}`],
+      [b.expertBonus ? `Found ${b.found} × 100 + Expert +25/find` : `Found ${b.found} × 100`, `+${b.foundPts + (b.expertBonus || 0)}`],
       [`Best streak ×${b.streak} bonus`, `+${b.streakPts}`],
       [`Misses ${b.misses} × −25`, `−${b.missPenalty}`],
-      [`Hints ${b.hintsUsed} × −40`, `−${b.hintPenalty}`],
+      [b.expertBonus ? 'Hints — none in Expert' : `Hints ${b.hintsUsed} × −40`, `−${b.hintPenalty}`],
       [`Time ${fmtTime(b.elapsedSec)} · Accuracy ${b.accuracy}%`, ''],
     ];
     rows.forEach(([label, val], i) => {
@@ -571,6 +634,7 @@ function drawWinOverlay() {
     if (G.mode === 'endless') button(W / 2 - 230, py + ph - 66, 210, 50, `Round ${G.endlessRound + 2}`, () => startLevel('endless', { round: G.endlessRound + 1, salt: Date.now() % 997 }), { primary: true });
     if (G.mode === 'daily') button(W / 2 - 230, py + ph - 66, 210, 50, 'Daily result', () => { screen = 'daily'; }, { primary: true });
     if (G.mode === 'blitz') button(W / 2 - 230, py + ph - 66, 210, 50, 'Blitz again', () => startLevel('blitz', { sceneId: pickScene(), salt: Date.now() % 997 }), { primary: true });
+    if (G.mode === 'expert') button(W / 2 - 230, py + ph - 66, 210, 50, 'Expert again', () => startLevel('expert', { sceneId: pickScene(), salt: Date.now() % 997 }), { primary: true });
   } else {
     text('TIME WINS THIS ROUND', W / 2, py + 70, 32, '#ff9d6b', 'center', true);
     text(`You found ${G.found.size} of ${G.level.diffCount} in ${fmtTime(b.elapsedSec)} · Accuracy ${b.accuracy}%.`, W / 2, py + 116, 19, '#f3ead8', 'center');
@@ -611,7 +675,7 @@ function drawMenu() {
     ctx.beginPath(); ctx.roundRect(px, 190, 270, 281, 10); ctx.stroke();
   }
   ctx.save(); ctx.translate(330, 190); ctx.scale(270 / SCENE_W, 270 / SCENE_W);
-  for (const d of prev.diffs.slice(0, 2)) drawRing(ctx, d.zones[0].x, d.zones[0].y, d.zones[0].r * 0.82, 0);
+  prev.diffs.slice(0, 2).forEach((d, i) => drawRing(ctx, d.zones[0].x, d.zones[0].y, d.zones[0].r * 0.82, 0, markerFor(i)));
   ctx.restore();
   text('5 to find', 475, 500, 18, '#ffd24b', 'center', true);
   // mode buttons
@@ -624,7 +688,8 @@ function drawMenu() {
   button(bx + 290, 308, 270, 48, 'Endless', () => startLevel('endless', { salt: Date.now() % 997 }));
   button(bx, 364, 270, 48, 'Mastery replay', () => startLevel('mastery', { sceneId: pickScene(), salt: Date.now() % 997 }));
   button(bx + 290, 364, 270, 48, '2P Duel (pass & play)', () => startLevel('duel', { sceneId: pickScene(), salt: Date.now() % 997 }), { size: 16 });
-  button(bx, 420, 560, 44, 'Daily, album & Blitz board', () => { screen = 'daily'; });
+  button(bx, 420, 270, 44, `Expert hunt${save.expertBest ? ` · best ${save.expertBest}` : ''}`, () => startLevel('expert', { sceneId: pickScene(), salt: Date.now() % 997 }), { size: 15 });
+  button(bx + 290, 420, 270, 44, 'Daily, album & board', () => { screen = 'daily'; }, { size: 15 });
   // workshop strip
   panel(bx, 476, 560, 104);
   text('THE WORKSHOP', bx + 20, 504, 18, '#ffd98a', 'left', true);
@@ -645,13 +710,14 @@ function drawMenu() {
   text('FAIR BY CONSTRUCTION — TESTED', 680, 714, 16, '#ffd98a', 'left', true);
   const fair = [
     'Exactly N solver-verified differences; no overlap; 4 quadrants + frame edge.',
-    'Min-size floor 24px; hit radius ≥ max(26px, 55%); moved objects click at both homes.',
-    'Two-stage + pity hints, never at the last diff. 3★ = ≤1 miss, no hints.',
+    'Blink Compare flickers the twins; Expert: no hints, 75s, +25/find.',
+    'Markers use shape + number (colourblind-safe). 3★ = ≤1 miss, no hints.',
   ];
   fair.forEach((f, i) => text(f, 680, 738 + i * 19, 13.5, '#e8dfc8'));
   text(`Accuracy ${save.stats.found + save.stats.misses ? Math.round(100 * save.stats.found / (save.stats.found + save.stats.misses)) : 100}% · Daily streak ${save.streak} · Best streak ×${save.stats.bestStreak}`, 40, 730, 16, '#cbbf9f');
-  button(40, 740, 150, 40, save.muted ? 'Unmute' : 'Mute', () => { save.muted = !save.muted; persist(); }, { size: 14 });
-  button(200, 740, 190, 40, save.reducedMotion ? 'Motion: reduced' : 'Motion: full', () => { save.reducedMotion = !save.reducedMotion; persist(); }, { size: 14 });
+  button(40, 740, 110, 40, save.muted ? 'Unmute' : 'Mute', () => { save.muted = !save.muted; persist(); }, { size: 14 });
+  button(160, 740, 170, 40, save.reducedMotion ? 'Motion: reduced' : 'Motion: full', () => { save.reducedMotion = !save.reducedMotion; persist(); }, { size: 14 });
+  button(340, 740, 190, 40, save.colorblind ? 'Markers: shape+no.' : 'Markers: gold only', () => { save.colorblind = !save.colorblind; persist(); }, { size: 13 });
 }
 function pickScene() { return SCENES[Math.floor(Math.random() * SCENES.length)].id; }
 
@@ -691,22 +757,62 @@ function drawAtelier() {
     ctx.lineWidth = 5;
   }
   ws.forEach((w, i) => text(`${w.done ? '●' : '○'} ${w.name} (${w.stars}★)${w.tool ? ` → ${w.tool}` : ''}`, 540, 150 + i * 24, 15, w.done ? '#8fe3c0' : '#9a8d6d'));
-  // level path (right): 42 nodes, 7 per row, one row per scene cycle
-  text('42 LEVELS — 7 SCENES × 6 TIERS', 540, 300, 18, '#ffd98a', 'left', true);
-  for (let i = 0; i < CAMPAIGN_LEVELS; i++) {
-    const col = i % 7, row = Math.floor(i / 7);
-    const x = 542 + col * 100, y = 330 + row * 62;
-    const locked = i + 1 > save.unlocked;
-    const s = save.stars[i] || 0;
-    ctx.fillStyle = locked ? 'rgba(255,255,255,0.05)' : (s ? 'rgba(232,179,75,0.85)' : 'rgba(255,255,255,0.14)');
-    ctx.beginPath(); ctx.roundRect(x, y, 90, 50, 10); ctx.fill();
-    ctx.strokeStyle = '#e8b34b'; ctx.lineWidth = 1.5; ctx.stroke();
-    const nodeInk = locked ? '#8a84a0' : (s ? '#241a08' : '#f3ead8');
-    text(locked ? '···' : `${i + 1}`, x + 45, y + 24, 18, nodeInk, 'center', true);
-    text(locked ? 'locked' : ('★'.repeat(s) + '☆'.repeat(3 - s)), x + 45, y + 42, 13, nodeInk, 'center');
-    if (!locked) buttons.push({ x, y, w: 90, h: 50, fn: () => startLevel('campaign', { index: i }) });
+  // campaign map (right): 48 nodes on a winding path — one column per
+  // scene, one row per tier; scene headers carry star progress bars, the
+  // next node pulses, locked nodes show a padlock (shape, not just colour)
+  const map = campaignMapState(save.stars, save.unlocked);
+  text(`CAMPAIGN MAP — 48 LEVELS · ${map.totalStars}/${map.maxStars}★ · ${map.completed} CLEARED`, 540, 288, 18, '#ffd98a', 'left', true);
+  const colW = 86, nodeW = 78, rowH = 60, mapX = 542, mapY = 352;
+  const nodeXY = (i) => ({ x: mapX + (i % 8) * colW, y: mapY + Math.floor(i / 8) * rowH });
+  // scene column headers + per-scene progress bars
+  SCENES.forEach((sc, ci) => {
+    const hx = mapX + ci * colW;
+    const ps = map.perScene[ci];
+    const short = sc.name.replace('The ', '').replace('Twinlight ', '').replace("Clockmaker's ", '');
+    text(short, hx + nodeW / 2, 312, 11, sc.accent, 'center', true);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath(); ctx.roundRect(hx, 320, nodeW, 9, 4); ctx.fill();
+    ctx.fillStyle = sc.accent;
+    if (ps.stars) { ctx.beginPath(); ctx.roundRect(hx, 320, nodeW * ps.stars / ps.max, 9, 4); ctx.fill(); }
+    text(`${ps.stars}/${ps.max}★`, hx + nodeW / 2, 344, 11, '#cbbf9f', 'center');
+  });
+  // winding path through node centres, in play order
+  ctx.strokeStyle = 'rgba(232,179,75,0.35)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([7, 6]);
+  ctx.beginPath();
+  map.nodes.forEach((n, i) => {
+    const { x, y } = nodeXY(i);
+    if (i === 0) ctx.moveTo(x + nodeW / 2, y + 22);
+    else ctx.lineTo(x + nodeW / 2, y + 22);
+  });
+  ctx.stroke();
+  ctx.setLineDash([]);
+  for (const n of map.nodes) {
+    const { x, y } = nodeXY(n.index);
+    const sc = SCENES.find((s) => s.id === n.sceneId);
+    ctx.fillStyle = n.locked ? 'rgba(255,255,255,0.05)' : (n.stars ? 'rgba(232,179,75,0.9)' : 'rgba(255,255,255,0.15)');
+    ctx.beginPath(); ctx.roundRect(x, y, nodeW, 46, 10); ctx.fill();
+    ctx.strokeStyle = n.current ? '#7fe3ff' : sc.accent;
+    ctx.lineWidth = n.current ? 3 : 1.5;
+    ctx.stroke();
+    const nodeInk = n.locked ? '#8a84a0' : (n.stars ? '#241a08' : '#f3ead8');
+    if (n.locked) {
+      // padlock glyph: body + shackle
+      ctx.strokeStyle = nodeInk; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(x + nodeW / 2, y + 18, 6, Math.PI, 0); ctx.stroke();
+      ctx.fillStyle = nodeInk; ctx.fillRect(x + nodeW / 2 - 8, y + 18, 16, 13);
+      ctx.fillStyle = 'rgba(20,16,34,0.9)'; ctx.beginPath(); ctx.arc(x + nodeW / 2, y + 24, 2.4, 0, 7); ctx.fill();
+      text('locked', x + nodeW / 2, y + 43, 10.5, nodeInk, 'center');
+    } else {
+      text(`${n.index + 1}`, x + nodeW / 2, y + 21, 17, nodeInk, 'center', true);
+      text('★'.repeat(n.stars) + '☆'.repeat(3 - n.stars), x + nodeW / 2, y + 39, 12.5, nodeInk, 'center');
+      if (n.current) text('NEXT', x + nodeW / 2, y - 5, 10.5, '#7fe3ff', 'center', true);
+      buttons.push({ x, y, w: nodeW, h: 46, fn: () => startLevel('campaign', { index: n.index }) });
+    }
   }
-  text('Row = tier (harder, more differences). Column cycles the 7 scenes.', 540, 730, 15, '#cbbf9f');
+  for (let t = 0; t < 6; t++) text(`T${t + 1}`, mapX - 12, mapY + t * rowH + 27, 11, '#9a8d6d', 'right', true);
+  text('Column = scene · Row = tier · dashed = play order · cyan = next.', 540, 730, 14, '#cbbf9f');
   button(36, 700, 160, 46, 'Menu', () => { screen = 'menu'; });
   button(1010, 700, 220, 46, 'Play next level', () => startLevel('campaign', { index: Math.min(CAMPAIGN_LEVELS - 1, save.unlocked - 1) }), { primary: true });
 }
@@ -751,20 +857,28 @@ function drawDaily() {
   // album + stats (left) and the Blitz board (right)
   panel(36, 444, 800, 240);
   text('ALBUM OF RESTORED SCENES', 60, 484, 20, '#ffd98a', 'left', true);
+  const mapState = campaignMapState(save.stars, save.unlocked);
   SCENES.forEach((s, i) => {
-    const x = 52 + i * 110;
+    const x = 48 + i * 96;
     const lvl = buildLevel(s.id, hashSeed(`album-${s.id}`), 4, 1);
     ctx.save();
-    ctx.beginPath(); ctx.roundRect(x, 500, 100, 104, 8); ctx.clip();
-    ctx.translate(x, 500); ctx.scale(100 / SCENE_W, 104 / SCENE_H);
+    ctx.beginPath(); ctx.roundRect(x, 500, 88, 92, 8); ctx.clip();
+    ctx.translate(x, 500); ctx.scale(88 / SCENE_W, 92 / SCENE_H);
     drawScene(ctx, lvl.scene, lvl.left, {});
     ctx.restore();
-    const stars = [0, 1, 2, 3, 4, 5].reduce((a, t) => a + (save.stars[t * 7 + i] || 0), 0);
+    ctx.strokeStyle = s.accent; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(x, 500, 88, 92, 8); ctx.stroke();
+    const ps = mapState.perScene[i];
     const acc = sceneAccuracy(save.sceneStats, s.id);
     const played = (save.sceneStats[s.id] || {}).played || 0;
-    text(s.name.replace('The ', '').replace('Twinlight ', '').replace("Clockmaker's ", ''), x + 50, 626, 11.5, '#f3ead8', 'center', true);
-    text(`${stars}★ of 18`, x + 50, 644, 11.5, '#cbbf9f', 'center');
-    text(acc === null ? 'no hunts yet' : `acc ${acc}% · ${played} hunts`, x + 50, 662, 11, '#8fe3c0', 'center');
+    text(s.name.replace('The ', '').replace('Twinlight ', '').replace("Clockmaker's ", ''), x + 44, 614, 10.5, '#f3ead8', 'center', true);
+    // per-scene campaign progress bar under each album thumbnail
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath(); ctx.roundRect(x, 622, 88, 8, 4); ctx.fill();
+    ctx.fillStyle = s.accent;
+    if (ps.stars) { ctx.beginPath(); ctx.roundRect(x, 622, 88 * ps.stars / ps.max, 8, 4); ctx.fill(); }
+    text(`${ps.stars}★ of ${ps.max} · ${ps.cleared}/${ps.levels} lv`, x + 44, 646, 10.5, '#cbbf9f', 'center');
+    text(acc === null ? 'no hunts yet' : `acc ${acc}% · ${played} hunts`, x + 44, 664, 10, '#8fe3c0', 'center');
   });
   panel(852, 444, 392, 240);
   drawLeaderboard(876, 484, 344, { rows: 8, rowH: 21 });
@@ -830,30 +944,41 @@ window.addEventListener('keydown', (e) => {
   }
   if (screen !== 'play') return;
   G.keyboardMode = true;
-  const step = e.shiftKey ? 24 : 8;
-  if (e.key === 'ArrowLeft') G.finder.x = Math.max(0, G.finder.x - step);
-  else if (e.key === 'ArrowRight') G.finder.x = Math.min(SCENE_W, G.finder.x + step);
-  else if (e.key === 'ArrowUp') G.finder.y = Math.max(0, G.finder.y - step);
-  else if (e.key === 'ArrowDown') G.finder.y = Math.min(SCENE_H, G.finder.y + step);
-  else if (e.key === 'Tab') { e.preventDefault(); G.finder.panel = 1 - G.finder.panel; }
-  else if (e.key === 'Enter') tryClick(G.finder.x, G.finder.y);
+  // movement/marking goes through the pure, unit-tested finderStep
+  const stepped = finderStep(G.finder, e.key, e.shiftKey);
+  G.finder = stepped.finder;
+  if (stepped.action === 'switch') e.preventDefault();
+  else if (stepped.action === 'mark') { e.preventDefault(); tryClick(G.finder.x, G.finder.y); }
   else if (e.key === 'h' || e.key === 'H') useHint();
   else if (e.key === 'm' || e.key === 'M') G.magnifier = !G.magnifier;
+  else if (e.key === 'b' || e.key === 'B') {
+    // hold B: pin Blink Compare to the original; release returns to shifted
+    if (!G.blinkHeld) { G.blinkHeld = true; announce('Blink peek: showing the original. Release B to return to the shifted twin.'); }
+  }
   else if (e.key === 'Escape') screen = 'menu';
+});
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'b' || e.key === 'B') G.blinkHeld = false;
 });
 
 // ---------- screenshot staging (?shot=cover|gameplay|atelier|daily) ----------
 function stageShot(name) {
   save.muted = true;
   if (name === 'cover') {
-    // v3 cover: the new Observatory scene mid-hunt, sound chip live
+    // v4 cover: the new Twin Harbor scene in Expert mode mid-hunt —
+    // Expert badge, Blink Compare active, shape+number markers visible
     save.muted = false;
-    startLevel('campaign', { index: 6 });
-    G.level = buildLevel('observatory', hashSeed(`cover-${SHOT_SEED}`), 7, 1);
-    G.sceneId = 'observatory';
-    for (const d of G.level.diffs.slice(0, 3)) { G.found.add(d.id); G.findTimes[d.id] = now() - 260; }
-    G.streak = 3; G.bestStreakRun = 3; G.misses = 1;
-    G.shareSeq = ['G', 'G', 'X', 'G'];
+    save.colorblind = true;
+    startLevel('expert', { sceneId: 'harbor', salt: SHOT_SEED });
+    G.level = buildLevel('harbor', hashSeed(`cover-${SHOT_SEED}`), 9, 4);
+    G.sceneId = 'harbor';
+    for (const d of G.level.diffs.slice(0, 5)) { G.found.add(d.id); G.findOrder.push(d.id); G.findTimes[d.id] = now() - 260; }
+    G.streak = 4; G.bestStreakRun = 4; G.misses = 1;
+    G.timeLeft = 58;
+    G.blinkAuto = true; G.blinkStartedAt = now() - 760; // mid-blink: right panel shows the original
+    G.shareSeq = ['G', 'G', 'X', 'G', 'G', 'G'];
+    G.keyboardMode = true;
+    G.finder = { panel: 1, x: 300, y: 330 };
   } else if (name === 'gameplay') {
     // 2P duel mid-game on a hard Library level: P1 leads, P2 to move,
     // synced zoom + magnifier over the hinted quadrant
@@ -867,8 +992,12 @@ function stageShot(name) {
     duelApplyClick(G.duel, -1);                                    // P1 misses, turn passes
     duelApplyClick(G.duel, ids[2]);                                // P2 finds one
     duelApplyClick(G.duel, -1);                                    // P2 misses, back to P1
-    for (const id of G.duel.foundIds) { G.found.add(id); G.findTimes[id] = now() - 300; }
+    for (const id of G.duel.foundIds) { G.found.add(id); G.findOrder.push(id); G.findTimes[id] = now() - 300; }
     G.hintsUsed = 1;
+    // Blink Compare mid-flicker (original phase) + shape markers, so the
+    // shot shows the v4 tools inside the duel too
+    save.colorblind = true;
+    G.blinkAuto = true; G.blinkStartedAt = now() - 760;
     // hint a remaining diff whose zone stays inside the zoomed panel, so the
     // quadrant glow and the magnifier both read in the shot
     const hintDiff = G.level.diffs.find((d) => !G.found.has(d.id)
@@ -892,8 +1021,10 @@ function stageShot(name) {
     G.keyboardMode = true;
     G.finder = { panel: 0, x: 180, y: 300 };
   } else if (name === 'atelier') {
-    save.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 7: 2, 8: 3, 9: 2, 10: 3, 11: 2, 12: 3, 13: 2, 14: 3, 15: 2, 16: 3 };
-    save.unlocked = 18;
+    // v4 campaign map: two full tiers cleared, third tier in progress —
+    // Harbor column (rightmost) already carries stars
+    save.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 7: 2, 8: 3, 9: 2, 10: 3, 11: 2, 12: 3, 13: 2, 14: 3, 15: 3, 16: 2, 17: 3, 18: 2, 19: 3, 20: 2 };
+    save.unlocked = 22;
     screen = 'atelier';
   } else if (name === 'daily') {
     // 2026-12-25 falls in a Photo of the Day week
@@ -912,6 +1043,7 @@ function stageShot(name) {
       station: { found: 22, misses: 11, played: 4 },
       market: { found: 17, misses: 8, played: 3 },
       observatory: { found: 31, misses: 7, played: 5 },
+      harbor: { found: 26, misses: 6, played: 4 },
     };
     save.streak = 7;
     save.blitzBoard = [

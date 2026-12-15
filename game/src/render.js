@@ -1,5 +1,8 @@
 // Twinlight Atelier — canvas rendering. Every scene is drawn from primitives
 // (no external art), so a difference in the data model is a difference on screen.
+// V4: the Twin Harbor backdrop (dusk water, pier, distant lighthouse) and
+// its four objects, plus colorblind-safe found markers — a shape badge with
+// the find number on a white disc, never colour alone.
 import { SCENE_W, SCENE_H, zonesFor } from './model.js';
 
 function rr(ctx, x, y, w, h, r) {
@@ -153,6 +156,47 @@ function drawDecor(ctx, scene) {
     }
     // brass floor rail
     ctx.fillStyle = 'rgba(232,179,75,0.35)'; ctx.fillRect(20, SCENE_H - 56, SCENE_W - 40, 3);
+  } else if (scene.layout === 'harbor') {
+    // twin harbor at dusk: a low moon over dark water, a distant lighthouse
+    // silhouette with a still beam, pier posts and wave glints along the
+    // bottom (backdrop, identical on both panels)
+    ctx.fillStyle = '#f3ead8';
+    ctx.beginPath(); ctx.arc(SCENE_W - 74, 52, 20, 0, 7); ctx.fill();
+    ctx.fillStyle = scene.wall[0];
+    ctx.beginPath(); ctx.arc(SCENE_W - 64, 46, 17, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(232,227,213,0.8)';
+    for (const [sx, sy] of [[40, 30], [110, 54], [180, 26], [330, 40], [400, 22], [70, 80]]) {
+      ctx.beginPath(); ctx.arc(sx, sy, 1.8, 0, 7); ctx.fill();
+    }
+    // distant lighthouse on the left point
+    ctx.fillStyle = 'rgba(10,24,38,0.9)';
+    ctx.beginPath(); ctx.moveTo(18, 120); ctx.lineTo(38, 120); ctx.lineTo(34, 58); ctx.lineTo(22, 58); ctx.fill();
+    ctx.fillRect(20, 50, 16, 9);
+    ctx.fillStyle = 'rgba(255,227,179,0.85)';
+    ctx.beginPath(); ctx.arc(28, 54, 4, 0, 7); ctx.fill();
+    const beam = ctx.createLinearGradient(28, 54, 210, 90);
+    beam.addColorStop(0, 'rgba(255,227,179,0.30)');
+    beam.addColorStop(1, 'rgba(255,227,179,0)');
+    ctx.fillStyle = beam;
+    ctx.beginPath(); ctx.moveTo(28, 54); ctx.lineTo(212, 76); ctx.lineTo(212, 104); ctx.fill();
+    // water band + wave glints behind the lower shelves
+    ctx.fillStyle = 'rgba(16,52,74,0.55)';
+    ctx.fillRect(0, SCENE_H - 128, SCENE_W, 82);
+    ctx.strokeStyle = 'rgba(159,208,255,0.4)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 9; i++) {
+      const wy = SCENE_H - 116 + i * 9, wx = 24 + (i * 61) % 420;
+      ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 16, wy - 4, wx + 32, wy); ctx.stroke();
+    }
+    // pier posts
+    ctx.fillStyle = 'rgba(30,20,12,0.8)';
+    for (const px of [46, 150, 254, 358, 462]) ctx.fillRect(px, SCENE_H - 96, 10, 52);
+    ctx.fillRect(20, SCENE_H - 100, SCENE_W - 40, 7);
+    // gull silhouettes
+    ctx.strokeStyle = 'rgba(232,227,213,0.7)'; ctx.lineWidth = 2.2;
+    for (const [gx, gy] of [[150, 44], [196, 62], [360, 70]]) {
+      ctx.beginPath(); ctx.moveTo(gx - 9, gy); ctx.quadraticCurveTo(gx - 3, gy - 5, gx, gy);
+      ctx.quadraticCurveTo(gx + 3, gy - 5, gx + 9, gy); ctx.stroke();
+    }
   } else if (scene.layout === 'stalls') {
     // bunting + awning stripes
     for (let i = 0; i < 9; i++) {
@@ -536,6 +580,98 @@ export function drawObject(ctx, o, opts = {}) {
       ctx.fillStyle = c; ctx.fillRect(-w * 0.18, h * 0.36, w * 0.36, h * 0.1);
       break;
     }
+    case 'lighthouse': {
+      // striped lighthouse: the beam angle swings with 'detail', the red
+      // stripe bands follow 'count'
+      ctx.fillStyle = '#efe6d0';
+      ctx.beginPath(); ctx.moveTo(-w * 0.26, h * 0.46); ctx.lineTo(w * 0.26, h * 0.46); ctx.lineTo(w * 0.16, -h * 0.3); ctx.lineTo(-w * 0.16, -h * 0.3); ctx.fill();
+      ctx.fillStyle = c;
+      const bands = Math.min(4, o.count + 1);
+      for (let i = 0; i < bands; i++) {
+        const by = -h * 0.24 + i * h * 0.18, bw = w * (0.17 + i * 0.02);
+        ctx.fillRect(-bw, by, bw * 2, h * 0.1);
+      }
+      ctx.fillStyle = dark; ctx.fillRect(-w * 0.2, -h * 0.42, w * 0.4, h * 0.12);
+      ctx.fillStyle = '#ffe3b3'; ctx.fillRect(-w * 0.12, -h * 0.4, w * 0.24, h * 0.08);
+      ctx.fillStyle = dark;
+      ctx.beginPath(); ctx.moveTo(-w * 0.24, -h * 0.42); ctx.lineTo(0, -h * 0.54); ctx.lineTo(w * 0.24, -h * 0.42); ctx.fill();
+      const beamA = -0.5 + o.detail * 0.32;
+      ctx.save(); ctx.translate(0, -h * 0.36); ctx.rotate(beamA);
+      const bg2 = ctx.createLinearGradient(0, 0, w * 0.62, 0);
+      bg2.addColorStop(0, 'rgba(255,227,179,0.65)'); bg2.addColorStop(1, 'rgba(255,227,179,0)');
+      ctx.fillStyle = bg2;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w * 0.62, -h * 0.09); ctx.lineTo(w * 0.62, h * 0.09); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#333'; ctx.fillRect(-w * 0.06, h * 0.28, w * 0.12, h * 0.18);
+      break;
+    }
+    case 'sailboat': {
+      // little sailboat: sail stripe rotates with 'detail', pennant flags
+      // on the mast follow 'count'
+      ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = Math.max(2, w * 0.06);
+      ctx.beginPath(); ctx.moveTo(-w * 0.05, h * 0.3); ctx.lineTo(-w * 0.05, -h * 0.48); ctx.stroke();
+      ctx.fillStyle = '#f5eedd';
+      ctx.beginPath(); ctx.moveTo(-w * 0.02, -h * 0.44); ctx.lineTo(-w * 0.02, h * 0.24); ctx.lineTo(w * 0.36, h * 0.24); ctx.fill();
+      ctx.fillStyle = ['#d95f4b', '#4ba3d9', '#e8b34b', '#7bc96f'][o.detail % 4];
+      ctx.beginPath(); ctx.moveTo(-w * 0.02, -h * 0.2); ctx.lineTo(-w * 0.02, h * 0.02); ctx.lineTo(w * 0.2, h * 0.02); ctx.fill();
+      ctx.fillStyle = lite;
+      ctx.beginPath(); ctx.moveTo(-w * 0.1, -h * 0.36); ctx.lineTo(-w * 0.1, h * 0.24); ctx.lineTo(-w * 0.34, h * 0.24); ctx.fill();
+      const flags = Math.min(4, o.count + 1);
+      for (let i = 0; i < flags; i++) {
+        ctx.fillStyle = ['#e07fb0', '#4bd9c0', '#e8b34b', '#d95f4b'][i % 4];
+        const fy = -h * 0.48 + i * h * 0.1;
+        ctx.beginPath(); ctx.moveTo(-w * 0.05, fy); ctx.lineTo(w * 0.12, fy + h * 0.035); ctx.lineTo(-w * 0.05, fy + h * 0.07); ctx.fill();
+      }
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.moveTo(-w * 0.42, h * 0.28); ctx.lineTo(w * 0.42, h * 0.28); ctx.lineTo(w * 0.28, h * 0.46); ctx.lineTo(-w * 0.28, h * 0.46); ctx.fill();
+      ctx.fillStyle = dark; ctx.fillRect(-w * 0.42, h * 0.28, w * 0.84, h * 0.06);
+      ctx.fillStyle = '#efe6d0';
+      for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(-w * 0.18 + i * w * 0.18, h * 0.38, 2.4, 0, 7); ctx.fill(); }
+      break;
+    }
+    case 'anchor': {
+      // anchor with rope: rope coils follow 'count', the tilt of the whole
+      // anchor shifts with 'detail'
+      ctx.save(); ctx.rotate((o.detail - 1.5) * 0.09);
+      ctx.strokeStyle = c; ctx.lineWidth = Math.max(3, w * 0.11);
+      ctx.beginPath(); ctx.arc(0, -h * 0.4, w * 0.11, 0, 7); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -h * 0.3); ctx.lineTo(0, h * 0.34); ctx.stroke();
+      ctx.lineWidth = Math.max(2.5, w * 0.09);
+      ctx.beginPath(); ctx.moveTo(-w * 0.3, -h * 0.18); ctx.lineTo(w * 0.3, -h * 0.18); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, h * 0.02, w * 0.34, 0.35, Math.PI - 0.35); ctx.stroke();
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.moveTo(-w * 0.42, h * 0.12); ctx.lineTo(-w * 0.24, h * 0.26); ctx.lineTo(-w * 0.44, h * 0.3); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(w * 0.42, h * 0.12); ctx.lineTo(w * 0.24, h * 0.26); ctx.lineTo(w * 0.44, h * 0.3); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = '#c98d54'; ctx.lineWidth = 2.2;
+      const coils = Math.min(4, o.count + 1);
+      for (let i = 0; i < coils; i++) {
+        ctx.beginPath(); ctx.ellipse(-w * 0.3 + i * 3, h * 0.42 - i * 3, w * 0.14, h * 0.05, 0, 0, 7); ctx.stroke();
+      }
+      break;
+    }
+    case 'buoy': {
+      // harbor buoy bobbing on a wave line: stripe bands follow 'count',
+      // the bell tilt and wave height shift with 'detail'
+      ctx.strokeStyle = 'rgba(159,208,255,0.85)'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(-w * 0.48, h * 0.4);
+      ctx.quadraticCurveTo(-w * 0.2, h * (0.3 + o.detail * 0.03), 0, h * 0.4);
+      ctx.quadraticCurveTo(w * 0.2, h * (0.5 - o.detail * 0.02), w * 0.48, h * 0.4); ctx.stroke();
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.moveTo(-w * 0.3, h * 0.34); ctx.lineTo(w * 0.3, h * 0.34); ctx.lineTo(w * 0.16, -h * 0.1); ctx.lineTo(-w * 0.16, -h * 0.1); ctx.fill();
+      ctx.fillStyle = '#efe6d0';
+      const stripes = Math.min(3, o.count);
+      for (let i = 0; i < stripes; i++) ctx.fillRect(-w * (0.26 - i * 0.03), h * 0.2 - i * h * 0.11, w * (0.52 - i * 0.06), h * 0.055);
+      ctx.strokeStyle = dark; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(0, -h * 0.1); ctx.lineTo(0, -h * 0.34); ctx.stroke();
+      ctx.save(); ctx.translate(0, -h * 0.36); ctx.rotate((o.detail - 1.5) * 0.14);
+      ctx.fillStyle = '#e8b34b';
+      ctx.beginPath(); ctx.moveTo(-w * 0.13, h * 0.1); ctx.lineTo(w * 0.13, h * 0.1); ctx.lineTo(w * 0.07, -h * 0.08); ctx.lineTo(-w * 0.07, -h * 0.08); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, h * 0.13, w * 0.05, 0, 7); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#ffd98a'; ctx.beginPath(); ctx.arc(w * 0.18, -h * 0.42, 3, 0, 7); ctx.fill();
+      break;
+    }
     default: {
       ctx.fillStyle = c; rr(ctx, -w / 2, -h / 2, w, h, 5); ctx.fill();
     }
@@ -605,8 +741,11 @@ export function drawRingBurst(ctx, x, y, r, t) {
   ctx.restore();
 }
 
-// gold ring marking a found difference (drawn on BOTH panels)
-export function drawRing(ctx, x, y, r, pulse = 0) {
+// gold ring marking a found difference (drawn on BOTH panels). With
+// `marker` ({shape, label} from model.markerFor) the ring also carries a
+// colorblind-safe badge: a white disc with a dark shape + find number at
+// the top of the ring, so a find reads by shape and number, not colour.
+export function drawRing(ctx, x, y, r, pulse = 0, marker = null) {
   ctx.save();
   ctx.strokeStyle = '#ffd24b';
   ctx.lineWidth = 4;
@@ -617,6 +756,42 @@ export function drawRing(ctx, x, y, r, pulse = 0) {
   ctx.strokeStyle = 'rgba(255,255,255,0.85)';
   ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.arc(x, y, r + pulse + 3, 0, 7); ctx.stroke();
+  ctx.restore();
+  if (marker) drawMarkerBadge(ctx, x, y - r - pulse, marker);
+}
+
+export function drawMarkerBadge(ctx, x, y, marker) {
+  const R = 13;
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#14101f';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#14101f';
+  ctx.strokeStyle = '#14101f';
+  const s = 5.5;
+  ctx.beginPath();
+  switch (marker.shape) {
+    case 'diamond': ctx.moveTo(x, y - s - 2); ctx.lineTo(x + s, y - 2); ctx.lineTo(x, y + s - 2); ctx.lineTo(x - s, y - 2); ctx.closePath(); ctx.fill(); break;
+    case 'triangle': ctx.moveTo(x, y - s - 2); ctx.lineTo(x + s, y + s - 3); ctx.lineTo(x - s, y + s - 3); ctx.closePath(); ctx.fill(); break;
+    case 'square': ctx.fillRect(x - s + 1, y - s - 1, s * 2 - 2, s * 2 - 2); break;
+    case 'cross': ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x - s, y - s - 1); ctx.lineTo(x + s, y + s - 3); ctx.moveTo(x + s, y - s - 1); ctx.lineTo(x - s, y + s - 3); ctx.stroke(); break;
+    case 'bar': ctx.fillRect(x - s - 1, y - 3.5, s * 2 + 2, 3.5); break;
+    default: {
+      const sides = marker.shape === 'pentagon' ? 5 : marker.shape === 'hexagon' ? 6 : 5;
+      if (marker.shape === 'star') {
+        for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? s * 0.45 : s + 1; const px = x + Math.cos(a) * rad, py = y - 2 + Math.sin(a) * rad; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+        ctx.closePath(); ctx.fill();
+      } else {
+        for (let i = 0; i < sides; i++) { const a = -Math.PI / 2 + i * 2 * Math.PI / sides; const px = x + Math.cos(a) * (s + 1), py = y - 2 + Math.sin(a) * (s + 1); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+        ctx.closePath(); ctx.fill();
+      }
+    }
+  }
+  ctx.fillStyle = '#14101f';
+  ctx.font = 'bold 10.5px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(String(marker.label), x, y + R - 2);
   ctx.restore();
 }
 

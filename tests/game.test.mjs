@@ -11,6 +11,8 @@ import {
   ATELIER_TYPES, OBJECT_TYPES, MODES, NUMBERS_LINE,
   newDuel, duelApplyClick, duelWinner,
   addBlitzScore, blitzQualifies, sanitizeInitials, LEADERBOARD_MAX,
+  OBSERVATORY_TYPES, SCENE_SOUND, sceneSound, findChime, ambienceNote,
+  DAILY_VARIANTS, dailyVariant, recordSceneStats, sceneAccuracy,
 } from '../game/src/model.js';
 
 const quadrant = (z) => (z.x < SCENE_W / 2 ? 0 : 1) + (z.y < SCENE_H / 2 ? 0 : 2);
@@ -24,8 +26,8 @@ function sampleLevels() {
   return out;
 }
 
-test('six scenes, each with 60-100 labelled objects', () => {
-  assert.equal(SCENES.length, 6);
+test('seven scenes, each with 60-100 labelled objects', () => {
+  assert.equal(SCENES.length, 7);
   for (const s of SCENES) {
     for (const seed of [42, 7, 1000, 2026]) {
       const { objects } = buildScene(s.id, seed, 0);
@@ -124,19 +126,22 @@ test('generation is deterministic: same seed, byte-identical level', () => {
 test('levelIsFair agrees with the independent checks above', () => {
   for (const L of sampleLevels()) assert.ok(levelIsFair(L));
 });
-test('campaign has 36 levels across 6 scenes and 6 tiers, difficulty rising', () => {
-  assert.equal(CAMPAIGN_LEVELS, 36);
+test('campaign has 42 levels across 7 scenes and 6 tiers, difficulty rising', () => {
+  assert.equal(CAMPAIGN_LEVELS, 42);
   const scenes = new Set(), tiers = new Set();
+  const perScene = {};
   let prevDiffs = 0;
-  for (let i = 0; i < 36; i++) {
+  for (let i = 0; i < 42; i++) {
     const c = campaignLevel(i);
     scenes.add(c.sceneId); tiers.add(c.tier);
+    perScene[c.sceneId] = (perScene[c.sceneId] || 0) + 1;
     assert.ok(c.diffs >= 3 && c.diffs <= 10);
-    if (i >= 30) assert.ok(c.diffs >= prevDiffs - 2);
+    if (i >= 35) assert.ok(c.diffs >= prevDiffs - 2);
     prevDiffs = c.diffs;
   }
-  assert.equal(scenes.size, 6);
+  assert.equal(scenes.size, 7);
   assert.equal(tiers.size, 6);
+  for (const s of SCENES) assert.equal(perScene[s.id], 6, `${s.id} appears once per tier`);
 });
 
 test('score is monotonic: more finds never score less; misses and hints cost', () => {
@@ -327,10 +332,146 @@ test('Blitz leaderboard: sorted, capped at 10, initials sanitised, input untouch
   assert.ok(blitzQualifies(board, board[board.length - 1].score + 1));
 });
 
-test('v2 numbers line and mode roster agree with the game', () => {
-  assert.equal(NUMBERS_LINE, '6 scenes · 36 levels · 8 diff types · 6 modes · 2P duel · Mastery');
+test('v3 numbers line and mode roster agree with the game', () => {
+  assert.equal(NUMBERS_LINE, '7 scenes · 42 levels · 8 diff types · 6 modes · 2P duel · scene sound · daily variants');
   assert.deepEqual(Object.keys(MODES).sort(), ['blitz', 'campaign', 'daily', 'duel', 'endless', 'mastery', 'zen']);
   assert.equal(MODES.duel.players, 2);
   assert.equal(MODES.duel.missPenalty, 'turn');
+});
+
+// ---------- v3: observatory, scene sound, daily variants, scene stats ----------
+
+test('v3 observatory: four new instruments, valid, in bounds, fairness intact', () => {
+  assert.deepEqual([...OBSERVATORY_TYPES].sort(), ['hourglass', 'moonphase', 'orrery', 'telescope']);
+  const scene = SCENES.find((s) => s.id === 'observatory');
+  assert.ok(scene && scene.layout === 'dome');
+  for (const t of OBSERVATORY_TYPES) assert.ok(scene.types.includes(t), `observatory uses ${t}`);
+  const seen = new Set();
+  for (let seed = 1; seed <= 30; seed++) {
+    const { objects } = buildScene('observatory', seed * 89, seed % 6);
+    assert.ok(objects.length >= 60 && objects.length <= 100, `observatory density ${objects.length}`);
+    for (const o of objects) {
+      seen.add(o.type);
+      assert.ok(OBJECT_TYPES.includes(o.type), `known type ${o.type}`);
+      assert.ok(o.x >= 0 && o.y >= 0 && o.x + o.w <= SCENE_W && o.y + o.h <= SCENE_H, `${o.type} in bounds`);
+      assert.ok(Math.min(o.w, o.h) >= 24, `${o.type} above size floor`);
+    }
+  }
+  for (const t of OBSERVATORY_TYPES) assert.ok(seen.has(t), `observatory renders ${t}`);
+  const { objects } = buildScene('observatory', 42, 0);
+  const fresh = objects.filter((o) => OBSERVATORY_TYPES.includes(o.type)).length;
+  assert.ok(fresh >= 10, `observatory seed 42 has ${fresh} v3 instruments`);
+  // the hero Atelier also carries two of the instruments (clockmaker theme)
+  const atelier = buildScene('atelier', 42, 0).objects;
+  assert.ok(atelier.some((o) => o.type === 'hourglass' || o.type === 'telescope'), 'atelier mixes in instruments');
+});
+
+test('v3 observatory: detail mutations on instruments are real and solver-found', () => {
+  let detailOnNew = 0;
+  for (let seed = 1; seed <= 80 && detailOnNew < 3; seed++) {
+    const L = buildLevel('observatory', seed * 149, 8, 3);
+    assert.ok(levelIsFair(L));
+    const leftById = new Map(L.left.map((o) => [o.id, o]));
+    for (const d of L.diffs) {
+      const target = leftById.get(d.targetId);
+      if (d.type === 'detail' && target && OBSERVATORY_TYPES.includes(target.type)) {
+        detailOnNew++;
+        const right = L.right.find((o) => o.id === d.targetId);
+        assert.notEqual(JSON.stringify(right), JSON.stringify(target), `${target.type} detail changed`);
+        assert.ok(solveLevel(L).includes(d.id));
+      }
+    }
+  }
+  assert.ok(detailOnNew >= 3, `found ${detailOnNew} detail diffs on v3 instruments`);
+});
+
+test('v3 scene sound: every scene has a distinct, sane profile', () => {
+  assert.deepEqual(Object.keys(SCENE_SOUND).sort(), SCENES.map((s) => s.id).sort());
+  const scales = new Set();
+  for (const s of SCENES) {
+    const p = sceneSound(s.id);
+    assert.ok(p.name && p.wave && p.tempoMs >= 1500 && p.tempoMs <= 5000, `${s.id} tempo`);
+    assert.equal(p.scale.length, 5, `${s.id} scale length`);
+    for (let i = 1; i < p.scale.length; i++) assert.ok(p.scale[i] > p.scale[i - 1], `${s.id} scale ascends`);
+    for (const f of [...p.scale, p.miss, p.hint]) assert.ok(f >= 80 && f <= 1400, `${s.id} freq ${f} in synth range`);
+    scales.add(p.scale.join(','));
+  }
+  assert.equal(scales.size, 7, 'no two scenes share a scale');
+  assert.equal(sceneSound('nope'), SCENE_SOUND.atelier, 'unknown scene falls back');
+});
+
+test('v3 scene sound: find chime climbs with streak, ambience walk is deterministic', () => {
+  for (const s of SCENES) {
+    const p = sceneSound(s.id);
+    assert.deepEqual(findChime(s.id, 1), [p.scale[0], p.scale[1]]);
+    assert.deepEqual(findChime(s.id, 3), [p.scale[2], p.scale[3]]);
+    assert.deepEqual(findChime(s.id, 99), [p.scale[3], p.scale[4]], 'chime caps at the top rung');
+    assert.ok(findChime(s.id, 2)[0] > findChime(s.id, 1)[0], 'hotter streak, higher chime');
+    for (let step = 0; step < 24; step++) {
+      assert.ok(p.scale.includes(ambienceNote(s.id, step)), `${s.id} ambience stays in scale`);
+      assert.equal(ambienceNote(s.id, step), ambienceNote(s.id, step + 8), 'ambience walk repeats every 8');
+    }
+  }
+  assert.notDeepEqual(findChime('atelier', 1), findChime('observatory', 1), 'scenes chime differently');
+});
+
+test('v3 daily variants: weekly rotation, same for everyone, all fair', () => {
+  assert.deepEqual(DAILY_VARIANTS.map((v) => v.id), ['classic', 'photo', 'detail', 'rush']);
+  // a full 28-day sweep hits every variant and each lasts a whole week
+  const byId = {};
+  for (let d = 0; d < 28; d++) {
+    const date = new Date(Date.parse('2026-12-01T00:00:00Z') + d * 86400000).toISOString().slice(0, 10);
+    const v = dailyVariant(date);
+    byId[v.id] = (byId[v.id] || 0) + 1;
+    assert.equal(dailyVariant(date).id, v.id, 'variant is a pure function of the date');
+  }
+  for (const v of DAILY_VARIANTS) assert.ok(byId[v.id] >= 5, `${v.id} owns a week-ish stretch (${byId[v.id]} days)`);
+  // known anchors from the December 2026 calendar
+  assert.equal(dailyVariant('2026-12-25').id, 'photo');
+  assert.equal(dailyVariant('2026-12-15').id, 'rush');
+  assert.equal(dailyVariant('2026-12-05').id, 'detail');
+  assert.equal(dailyVariant('2026-12-20').id, 'classic');
+  // every variant builds a fair, solvable daily with its promised shape
+  for (const [date, id] of [['2026-12-20', 'classic'], ['2026-12-25', 'photo'], ['2026-12-05', 'detail'], ['2026-12-15', 'rush']]) {
+    const L = dailyLevel(date);
+    assert.equal(L.variant.id, id, `${date} variant`);
+    assert.ok(levelIsFair(L), `${date} fair`);
+    assert.equal(L.diffCount, L.variant.diffs, `${date} diff count`);
+    assert.equal(solveLevel(L).length, L.diffCount, `${date} solvable`);
+    assert.equal(JSON.stringify(dailyLevel(date)), JSON.stringify(L), `${date} deterministic`);
+  }
+  const rush = dailyLevel('2026-12-15');
+  assert.ok(rush.variant.timed && rush.variant.seconds === 90, 'rush twin is timed');
+  assert.ok(dailyLevel('2026-12-25').variant.photo, 'photo day carries the photo grade');
+});
+
+test('v3 detail day: only subtle mutation kinds, still exactly N and fair', () => {
+  const pool = new Set(['detail', 'recolor', 'flip', 'resize']);
+  for (const date of ['2026-12-03', '2026-12-05', '2026-12-08']) {
+    const L = dailyLevel(date);
+    assert.equal(L.variant.id, 'detail');
+    for (const d of L.diffs) assert.ok(pool.has(d.type), `${date} diff kind ${d.type} is subtle`);
+    assert.ok(levelIsFair(L));
+  }
+  // the restricted pool works directly through buildLevel too
+  const L = buildLevel('observatory', 555, 7, 3, ['detail', 'recolor', 'flip', 'resize']);
+  assert.ok(levelIsFair(L));
+  for (const d of L.diffs) assert.ok(pool.has(d.type));
+});
+
+test('v3 per-scene stats: aggregation is pure, accuracy is exact', () => {
+  let stats = {};
+  stats = recordSceneStats(stats, 'atelier', 7, 3);
+  assert.deepEqual(stats.atelier, { found: 7, misses: 3, played: 1 });
+  const before = JSON.stringify(stats);
+  const next = recordSceneStats(stats, 'atelier', 5, 5);
+  assert.equal(JSON.stringify(stats), before, 'input stats not mutated');
+  assert.deepEqual(next.atelier, { found: 12, misses: 8, played: 2 });
+  assert.equal(sceneAccuracy(next, 'atelier'), 60);
+  assert.equal(sceneAccuracy(next, 'library'), null, 'unplayed scene has no accuracy');
+  assert.equal(sceneAccuracy({}, 'atelier'), null);
+  assert.equal(sceneAccuracy(recordSceneStats({}, 'market', 0, 0), 'market'), null, 'no clicks, no accuracy');
+  assert.equal(sceneAccuracy(recordSceneStats({}, 'market', 9, 1), 'market'), 90);
+  assert.deepEqual(recordSceneStats(null, 'station', 4, 2).station, { found: 4, misses: 2, played: 1 });
 });
 

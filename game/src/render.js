@@ -3,6 +3,10 @@
 // V4: the Twin Harbor backdrop (dusk water, pier, distant lighthouse) and
 // its four objects, plus colorblind-safe found markers — a shape badge with
 // the find number on a white disc, never colour alone.
+// V5: the Festival of Floating Lights backdrop (string lights, rising sky
+// lanterns, festival banners) and its four objects, plus Living
+// Differences rendering — animated objects flicker/flutter/bob/pulse from
+// a shared phase so both panels move identically.
 import { SCENE_W, SCENE_H, zonesFor } from './model.js';
 
 function rr(ctx, x, y, w, h, r) {
@@ -197,6 +201,60 @@ function drawDecor(ctx, scene) {
       ctx.beginPath(); ctx.moveTo(gx - 9, gy); ctx.quadraticCurveTo(gx - 3, gy - 5, gx, gy);
       ctx.quadraticCurveTo(gx + 3, gy - 5, gx + 9, gy); ctx.stroke();
     }
+  } else if (scene.layout === 'festival') {
+    // festival of floating lights: a bright magenta night, a full moon,
+    // three catenary strings of coloured bulbs, rising sky-lantern
+    // silhouettes and tall festival banners at the edges (backdrop,
+    // identical on both panels)
+    ctx.fillStyle = '#f7ead0';
+    ctx.beginPath(); ctx.arc(84, 56, 24, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(92,36,80,0.35)';
+    ctx.beginPath(); ctx.arc(76, 48, 5, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(92, 64, 4, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,233,168,0.85)';
+    for (const [sx, sy] of [[180, 30], [250, 52], [330, 24], [410, 44], [470, 70], [140, 78]]) {
+      ctx.beginPath(); ctx.arc(sx, sy, 1.7, 0, 7); ctx.fill();
+    }
+    // rising sky lanterns (soft silhouettes with warm cores)
+    for (const [lx, ly, ls] of [[150, 96, 10], [392, 84, 12], [300, 64, 8], [462, 120, 9]]) {
+      const lg = ctx.createRadialGradient(lx, ly, 2, lx, ly, ls * 2.4);
+      lg.addColorStop(0, 'rgba(255,210,110,0.5)'); lg.addColorStop(1, 'rgba(255,210,110,0)');
+      ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(lx, ly, ls * 2.4, 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(255,190,90,0.9)';
+      ctx.beginPath(); ctx.ellipse(lx, ly, ls * 0.72, ls, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(120,50,20,0.9)'; ctx.fillRect(lx - ls * 0.4, ly + ls * 0.85, ls * 0.8, 2.5);
+    }
+    // string lights: sagging wires with coloured bulbs
+    const bulbCols = ['#ffd24b', '#ff7f9d', '#4bd9c0', '#7fb2e8', '#ffb37f'];
+    for (const [wy, sag] of [[26, 30], [58, 36]]) {
+      ctx.strokeStyle = 'rgba(20,10,24,0.7)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(6, wy); ctx.quadraticCurveTo(SCENE_W / 2, wy + sag * 2, SCENE_W - 6, wy); ctx.stroke();
+      for (let i = 0; i < 11; i++) {
+        const t = (i + 0.5) / 11;
+        const bx = 6 + t * (SCENE_W - 12);
+        const by = wy + 2 * sag * 2 * t * (1 - t) * 1.0 + 4;
+        ctx.fillStyle = bulbCols[i % bulbCols.length];
+        ctx.beginPath(); ctx.arc(bx, by, 4.2, 0, 7); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.beginPath(); ctx.arc(bx - 1.2, by - 1.2, 1.4, 0, 7); ctx.fill();
+      }
+    }
+    // tall festival banners at the frame edges
+    for (const [bx2, col] of [[16, '#d95f4b'], [SCENE_W - 34, '#4ba3d9']]) {
+      ctx.strokeStyle = 'rgba(30,16,10,0.85)'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(bx2 + 9, 120); ctx.lineTo(bx2 + 9, 470); ctx.stroke();
+      ctx.fillStyle = col; ctx.fillRect(bx2, 128, 18, 120);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath(); ctx.arc(bx2 + 9, 158, 5, 0, 7); ctx.fill();
+      ctx.fillRect(bx2 + 4, 186, 10, 4); ctx.fillRect(bx2 + 4, 202, 10, 4);
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(bx2, 248); ctx.lineTo(bx2 + 18, 248); ctx.lineTo(bx2 + 9, 264); ctx.fill();
+    }
+    // warm festival ground glow
+    const fg = ctx.createLinearGradient(0, SCENE_H - 90, 0, SCENE_H);
+    fg.addColorStop(0, 'rgba(255,180,90,0)');
+    fg.addColorStop(1, 'rgba(255,180,90,0.20)');
+    ctx.fillStyle = fg; ctx.fillRect(0, SCENE_H - 90, SCENE_W, 90);
   } else if (scene.layout === 'stalls') {
     // bunting + awning stripes
     for (let i = 0; i < 9; i++) {
@@ -222,6 +280,16 @@ export function drawObject(ctx, o, opts = {}) {
   const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
   ctx.save();
   ctx.translate(cx, cy);
+  // Living Differences (v5): opts.animKind + opts.animPhase (0..1, shared
+  // across panels) move the object subtly — flutter rotates, bob drifts,
+  // pulse breathes, flicker only brightens the glow overlay below. The
+  // still pose (phase 0.5) is the identity transform, so reduced motion
+  // and the toggle-off state render exactly the v4 object.
+  const phase = opts.animPhase === undefined ? 0.5 : opts.animPhase;
+  const sway = phase - 0.5; // -0.5..0.5
+  if (opts.animKind === 'flutter') ctx.rotate(sway * 0.16);
+  else if (opts.animKind === 'bob') ctx.translate(0, sway * o.h * 0.14);
+  else if (opts.animKind === 'pulse') { const s = 1 + sway * 0.07; ctx.scale(s, s); }
   if (o.flip) ctx.scale(-1, 1);
   const w = o.w, h = o.h, c = o.color, dark = shade(c, 0.62), lite = shade(c, 1.3);
   ctx.lineWidth = Math.max(1.5, w * 0.05);
@@ -672,9 +740,128 @@ export function drawObject(ctx, o, opts = {}) {
       ctx.fillStyle = '#ffd98a'; ctx.beginPath(); ctx.arc(w * 0.18, -h * 0.42, 3, 0, 7); ctx.fill();
       break;
     }
+    case 'skylantern': {
+      // paper sky lantern: warm glowing body, rib lines follow 'count',
+      // the flame height and a side glyph change with 'detail'
+      const lg = ctx.createRadialGradient(0, 0, 2, 0, 0, w * 0.85);
+      lg.addColorStop(0, 'rgba(255,210,110,0.55)'); lg.addColorStop(1, 'rgba(255,210,110,0)');
+      ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(0, 0, w * 0.85, 0, 7); ctx.fill();
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.ellipse(0, -h * 0.04, w * 0.34, h * 0.42, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(255,233,168,0.85)';
+      ctx.beginPath(); ctx.ellipse(0, -h * 0.04, w * 0.22, h * 0.3, 0, 0, 7); ctx.fill();
+      ctx.strokeStyle = dark; ctx.lineWidth = 1.8;
+      const ribs = Math.min(5, o.count + 2);
+      for (let i = 0; i < ribs; i++) {
+        const rx = -w * 0.24 + i * (w * 0.48 / Math.max(1, ribs - 1));
+        ctx.beginPath(); ctx.moveTo(rx, -h * 0.42); ctx.quadraticCurveTo(rx * 1.25, -h * 0.04, rx, h * 0.34); ctx.stroke();
+      }
+      ctx.fillStyle = dark; ctx.fillRect(-w * 0.2, h * 0.34, w * 0.4, h * 0.09);
+      const fh = h * (0.1 + o.detail * 0.045);
+      ctx.fillStyle = '#ff9d3c';
+      ctx.beginPath(); ctx.ellipse(0, h * 0.3 - fh / 2, w * 0.07, fh / 2, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#ffe9a8';
+      ctx.beginPath(); ctx.ellipse(0, h * 0.3 - fh / 3, w * 0.035, fh / 3, 0, 0, 7); ctx.fill();
+      // side glyph rotates with detail: dot / bar / ring / star
+      ctx.fillStyle = dark;
+      if (o.detail % 4 === 0) { ctx.beginPath(); ctx.arc(w * 0.2, -h * 0.2, 3, 0, 7); ctx.fill(); }
+      else if (o.detail % 4 === 1) ctx.fillRect(w * 0.14, -h * 0.24, w * 0.13, 3.4);
+      else if (o.detail % 4 === 2) { ctx.strokeStyle = dark; ctx.beginPath(); ctx.arc(w * 0.2, -h * 0.2, 4.4, 0, 7); ctx.stroke(); }
+      else { ctx.beginPath(); ctx.moveTo(w * 0.2, -h * 0.28); ctx.lineTo(w * 0.25, -h * 0.15); ctx.lineTo(w * 0.15, -h * 0.15); ctx.fill(); }
+      break;
+    }
+    case 'festdrum': {
+      // festival drum on a stand: shell colour is the paint, the face
+      // emblem rotates with 'detail', brass studs follow 'count'
+      ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = Math.max(2.5, w * 0.07);
+      ctx.beginPath(); ctx.moveTo(-w * 0.3, h * 0.46); ctx.lineTo(-w * 0.12, h * 0.2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(w * 0.3, h * 0.46); ctx.lineTo(w * 0.12, h * 0.2); ctx.stroke();
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.ellipse(0, -h * 0.05, w * 0.42, h * 0.34, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#f5eedd';
+      ctx.beginPath(); ctx.ellipse(0, -h * 0.05, w * 0.34, h * 0.27, 0, 0, 7); ctx.fill();
+      ctx.strokeStyle = dark; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(0, -h * 0.05, w * 0.34, h * 0.27, 0, 0, 7); ctx.stroke();
+      ctx.fillStyle = c;
+      const emb = o.detail % 4;
+      if (emb === 0) { ctx.beginPath(); ctx.arc(0, -h * 0.05, w * 0.13, 0, 7); ctx.fill(); }
+      else if (emb === 1) { ctx.beginPath(); ctx.moveTo(0, -h * 0.2); ctx.lineTo(w * 0.14, h * 0.08); ctx.lineTo(-w * 0.14, h * 0.08); ctx.fill(); }
+      else if (emb === 2) { ctx.fillRect(-w * 0.12, -h * 0.16, w * 0.24, h * 0.22); }
+      else {
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? w * 0.07 : w * 0.15; const px = Math.cos(a) * rad, py = -h * 0.05 + Math.sin(a) * rad; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = '#e8b34b';
+      const studs = Math.min(8, o.count + 3);
+      for (let i = 0; i < studs; i++) {
+        const a = i * Math.PI * 2 / studs;
+        ctx.beginPath(); ctx.arc(Math.cos(a) * w * 0.39, -h * 0.05 + Math.sin(a) * h * 0.31, 2.4, 0, 7); ctx.fill();
+      }
+      // drumsticks resting on the rim, angled by detail
+      ctx.strokeStyle = '#a8763e'; ctx.lineWidth = Math.max(2, w * 0.05);
+      const sa = 0.5 + o.detail * 0.12;
+      ctx.beginPath(); ctx.moveTo(w * 0.18, -h * 0.34); ctx.lineTo(w * 0.18 + Math.cos(sa) * w * 0.3, -h * 0.34 + Math.sin(sa) * h * 0.3); ctx.stroke();
+      ctx.fillStyle = '#d95f4b'; ctx.beginPath(); ctx.arc(w * 0.18, -h * 0.34, w * 0.06, 0, 7); ctx.fill();
+      break;
+    }
+    case 'kite': {
+      // diamond kite: panel pattern rotates with 'detail', tail bows
+      // follow 'count'; the tail curls to one side so flip shows
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.moveTo(0, -h * 0.48); ctx.lineTo(w * 0.34, -h * 0.08); ctx.lineTo(0, h * 0.26); ctx.lineTo(-w * 0.34, -h * 0.08); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = lite;
+      ctx.beginPath(); ctx.moveTo(0, -h * 0.48); ctx.lineTo(w * 0.34, -h * 0.08); ctx.lineTo(0, -h * 0.08); ctx.fill();
+      ctx.fillStyle = ['#d95f4b', '#4ba3d9', '#e8b34b', '#7bc96f'][o.detail % 4];
+      ctx.beginPath(); ctx.moveTo(0, -h * 0.08); ctx.lineTo(w * 0.34, -h * 0.08); ctx.lineTo(0, h * 0.26); ctx.fill();
+      ctx.strokeStyle = dark; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, -h * 0.48); ctx.lineTo(0, h * 0.26); ctx.moveTo(-w * 0.34, -h * 0.08); ctx.lineTo(w * 0.34, -h * 0.08); ctx.stroke();
+      ctx.fillStyle = '#f5eedd'; ctx.beginPath(); ctx.arc(0, -h * 0.08, w * 0.06, 0, 7); ctx.fill();
+      ctx.strokeStyle = dark; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, h * 0.26); ctx.quadraticCurveTo(w * 0.2, h * 0.38, w * 0.08, h * 0.5); ctx.stroke();
+      const bows = Math.min(4, o.count + 1);
+      for (let i = 0; i < bows; i++) {
+        const bx = w * 0.06 + i * w * 0.045, by = h * 0.32 + i * h * 0.055;
+        ctx.fillStyle = ['#e07fb0', '#4bd9c0', '#e8b34b', '#d95f4b'][i % 4];
+        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - w * 0.09, by - h * 0.04); ctx.lineTo(bx - w * 0.09, by + h * 0.04); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + w * 0.09, by - h * 0.04); ctx.lineTo(bx + w * 0.09, by + h * 0.04); ctx.fill();
+      }
+      break;
+    }
+    case 'banner': {
+      // vertical festival banner on a pole: the painted glyph rotates
+      // with 'detail', fringe tassels follow 'count'
+      ctx.strokeStyle = '#4a3220'; ctx.lineWidth = Math.max(2.5, w * 0.08);
+      ctx.beginPath(); ctx.moveTo(-w * 0.3, -h * 0.5); ctx.lineTo(-w * 0.3, h * 0.48); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-w * 0.3, -h * 0.44); ctx.lineTo(w * 0.34, -h * 0.44); ctx.stroke();
+      ctx.fillStyle = c; ctx.fillRect(-w * 0.24, -h * 0.44, w * 0.54, h * 0.68);
+      ctx.fillStyle = lite; ctx.fillRect(-w * 0.24, -h * 0.44, w * 0.54, h * 0.1);
+      ctx.fillStyle = '#f5eedd';
+      const gl = o.detail % 4;
+      if (gl === 0) { ctx.beginPath(); ctx.arc(w * 0.03, -h * 0.14, w * 0.13, 0, 7); ctx.fill(); }
+      else if (gl === 1) { ctx.fillRect(-w * 0.1, -h * 0.26, w * 0.26, h * 0.07); ctx.fillRect(-w * 0.1, -h * 0.12, w * 0.26, h * 0.07); ctx.fillRect(-w * 0.1, h * 0.02, w * 0.18, h * 0.07); }
+      else if (gl === 2) { ctx.beginPath(); ctx.moveTo(w * 0.03, -h * 0.28); ctx.lineTo(w * 0.17, h * 0.04); ctx.lineTo(-w * 0.11, h * 0.04); ctx.fill(); }
+      else { ctx.beginPath(); ctx.arc(w * 0.03, -h * 0.12, w * 0.14, 0, 7); ctx.fill(); ctx.fillStyle = c; ctx.beginPath(); ctx.arc(w * 0.09, -h * 0.16, w * 0.11, 0, 7); ctx.fill(); }
+      ctx.fillStyle = dark;
+      const fringe = Math.min(5, o.count + 2);
+      for (let i = 0; i < fringe; i++) {
+        const fx = -w * 0.2 + i * (w * 0.44 / Math.max(1, fringe - 1));
+        ctx.fillRect(fx, h * 0.24, 2.6, h * 0.1);
+      }
+      ctx.fillStyle = '#ffd24b'; ctx.beginPath(); ctx.arc(-w * 0.3, -h * 0.5, w * 0.07, 0, 7); ctx.fill();
+      break;
+    }
     default: {
       ctx.fillStyle = c; rr(ctx, -w / 2, -h / 2, w, h, 5); ctx.fill();
     }
+  }
+  if (opts.animKind === 'flicker') {
+    // lantern/candle glow breathing: alpha follows the shared phase
+    const fg = ctx.createRadialGradient(0, -h * 0.05, 2, 0, -h * 0.05, w * 0.95);
+    fg.addColorStop(0, `rgba(255,214,120,${0.1 + phase * 0.3})`);
+    fg.addColorStop(1, 'rgba(255,214,120,0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath(); ctx.arc(0, -h * 0.05, w * 0.95, 0, 7); ctx.fill();
   }
   if (opts.contrast) { ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.5; ctx.strokeRect(-w / 2, -h / 2, w, h); }
   ctx.restore();
@@ -683,7 +870,11 @@ export function drawObject(ctx, o, opts = {}) {
 export function drawScene(ctx, scene, objects, opts = {}) {
   drawBackdrop(ctx, scene, opts);
   const sorted = objects.slice().sort((a, b) => a.y - b.y);
-  for (const o of sorted) drawObject(ctx, o, opts);
+  for (const o of sorted) {
+    // Living Differences: opts.animById maps object id -> {kind, phase}
+    const a = opts.animById ? opts.animById[o.id] : null;
+    drawObject(ctx, o, a ? { ...opts, animKind: a.kind, animPhase: a.phase } : opts);
+  }
   if (opts.photo) drawPhotoGrade(ctx, opts.photoLabel || '');
 }
 
@@ -795,3 +986,5 @@ export function drawMarkerBadge(ctx, x, y, marker) {
   ctx.restore();
 }
 
+
+// v5 render: night-market decor, lantern glow animation, festival flags.

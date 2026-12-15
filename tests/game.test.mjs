@@ -15,6 +15,9 @@ import {
   DAILY_VARIANTS, dailyVariant, recordSceneStats, sceneAccuracy,
   HARBOR_TYPES, hintsAllowed, expertBonusFor, blinkSideAt, BLINK_INTERVAL_MS,
   finderStep, markerFor, MARKER_SHAPES, campaignMapState,
+  FESTIVAL_TYPES, ANIM_KINDS, animKindFor, animPhaseAt, animatedDiffs,
+  challengeSeed, dailyChallenge, challengeStreakNext,
+  ONBOARDING_STEPS, onboardingNext, recordModeStats, modeAccuracy, migrateSave,
 } from '../game/src/model.js';
 
 const quadrant = (z) => (z.x < SCENE_W / 2 ? 0 : 1) + (z.y < SCENE_H / 2 ? 0 : 2);
@@ -28,8 +31,8 @@ function sampleLevels() {
   return out;
 }
 
-test('eight scenes, each with 60-100 labelled objects', () => {
-  assert.equal(SCENES.length, 8);
+test('nine scenes, each with 60-100 labelled objects', () => {
+  assert.equal(SCENES.length, 9);
   for (const s of SCENES) {
     for (const seed of [42, 7, 1000, 2026]) {
       const { objects } = buildScene(s.id, seed, 0);
@@ -128,20 +131,20 @@ test('generation is deterministic: same seed, byte-identical level', () => {
 test('levelIsFair agrees with the independent checks above', () => {
   for (const L of sampleLevels()) assert.ok(levelIsFair(L));
 });
-test('campaign has 48 levels across 8 scenes and 6 tiers, difficulty rising', () => {
-  assert.equal(CAMPAIGN_LEVELS, 48);
+test('campaign has 54 levels across 9 scenes and 6 tiers, difficulty rising', () => {
+  assert.equal(CAMPAIGN_LEVELS, 54);
   const scenes = new Set(), tiers = new Set();
   const perScene = {};
   let prevDiffs = 0;
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 54; i++) {
     const c = campaignLevel(i);
     scenes.add(c.sceneId); tiers.add(c.tier);
     perScene[c.sceneId] = (perScene[c.sceneId] || 0) + 1;
     assert.ok(c.diffs >= 3 && c.diffs <= 10);
-    if (i >= 40) assert.ok(c.diffs >= prevDiffs - 2);
+    if (i >= 45) assert.ok(c.diffs >= prevDiffs - 2);
     prevDiffs = c.diffs;
   }
-  assert.equal(scenes.size, 8);
+  assert.equal(scenes.size, 9);
   assert.equal(tiers.size, 6);
   for (const s of SCENES) assert.equal(perScene[s.id], 6, `${s.id} appears once per tier`);
 });
@@ -334,9 +337,9 @@ test('Blitz leaderboard: sorted, capped at 10, initials sanitised, input untouch
   assert.ok(blitzQualifies(board, board[board.length - 1].score + 1));
 });
 
-test('v4 numbers line and mode roster agree with the game', () => {
-  assert.equal(NUMBERS_LINE, '8 scenes · 48 levels · 8 diff types · 7 modes · Blink Compare · 2P duel · scene sound');
-  assert.deepEqual(Object.keys(MODES).sort(), ['blitz', 'campaign', 'daily', 'duel', 'endless', 'expert', 'mastery', 'zen']);
+test('v5 numbers line and mode roster agree with the game', () => {
+  assert.equal(NUMBERS_LINE, '9 scenes · 54 levels · 8 diff types · 8 modes · Blink Compare · Living Differences · Daily Challenge · 2P duel · scene sound');
+  assert.deepEqual(Object.keys(MODES).sort(), ['blitz', 'campaign', 'challenge', 'daily', 'duel', 'endless', 'expert', 'mastery', 'zen']);
   assert.equal(MODES.duel.players, 2);
   assert.equal(MODES.duel.missPenalty, 'turn');
 });
@@ -398,7 +401,7 @@ test('v3 scene sound: every scene has a distinct, sane profile', () => {
     for (const f of [...p.scale, p.miss, p.hint]) assert.ok(f >= 80 && f <= 1400, `${s.id} freq ${f} in synth range`);
     scales.add(p.scale.join(','));
   }
-  assert.equal(scales.size, 8, 'no two scenes share a scale');
+  assert.equal(scales.size, SCENES.length, 'no two scenes share a scale');
   assert.equal(sceneSound('nope'), SCENE_SOUND.atelier, 'unknown scene falls back');
 });
 
@@ -569,24 +572,24 @@ test('v4 Expert: no hints, tight clock, steep miss cost, bonus pays and sums', (
   }
 });
 
-test('v4 campaign map: nodes, locks, next level and per-scene progress are exact', () => {
+test('v5 campaign map: nodes, locks, next level and per-scene progress are exact', () => {
   const fresh = campaignMapState({}, 1);
-  assert.equal(fresh.nodes.length, 48);
-  assert.equal(fresh.maxStars, 144);
+  assert.equal(fresh.nodes.length, 54);
+  assert.equal(fresh.maxStars, 162);
   assert.equal(fresh.totalStars, 0);
   assert.equal(fresh.completed, 0);
   assert.equal(fresh.nextIndex, 0);
   assert.equal(fresh.nodes[0].current, true);
   assert.equal(fresh.nodes[0].locked, false);
   assert.equal(fresh.nodes[1].locked, true);
-  assert.equal(fresh.perScene.length, 8);
+  assert.equal(fresh.perScene.length, 9);
   for (const ps of fresh.perScene) {
     assert.equal(ps.levels, 6);
     assert.equal(ps.max, 18);
     assert.equal(ps.stars, 0);
     assert.equal(ps.cleared, 0);
   }
-  const stars = { 0: 3, 1: 2, 2: 3, 8: 1, 15: 3 };
+  const stars = { 0: 3, 1: 2, 2: 3, 9: 1, 16: 3 };
   const mid = campaignMapState(stars, 4);
   assert.equal(mid.totalStars, 12);
   assert.equal(mid.completed, 5);
@@ -594,19 +597,22 @@ test('v4 campaign map: nodes, locks, next level and per-scene progress are exact
   assert.equal(mid.nodes[3].current, true);
   assert.equal(mid.nodes[4].locked, true);
   const atelier = mid.perScene.find((p) => p.sceneId === 'atelier');
-  assert.equal(atelier.stars, 4, 'atelier: levels 0 (3★) + 8 (1★)');
+  assert.equal(atelier.stars, 4, 'atelier: levels 0 (3★) + 9 (1★)');
   assert.equal(atelier.cleared, 2);
   const harbor = mid.perScene.find((p) => p.sceneId === 'harbor');
-  assert.equal(harbor.stars, 3, 'harbor: level 15 (3★)');
+  assert.equal(harbor.stars, 3, 'harbor: level 16 (3★)');
+  const festival = mid.perScene.find((p) => p.sceneId === 'festival');
+  assert.equal(festival.stars, 0, 'festival column present, uncleared');
+  assert.equal(festival.levels, 6);
   // node scene/tier agree with campaignLevel everywhere
   for (const n of mid.nodes) {
     const c = campaignLevel(n.index);
     assert.equal(n.sceneId, c.sceneId);
     assert.equal(n.tier, c.tier);
   }
-  const done = campaignMapState(Object.fromEntries(Array.from({ length: 48 }, (_, i) => [i, 3])), 48);
-  assert.equal(done.totalStars, 144);
-  assert.equal(done.completed, 48);
+  const done = campaignMapState(Object.fromEntries(Array.from({ length: 54 }, (_, i) => [i, 3])), 54);
+  assert.equal(done.totalStars, 162);
+  assert.equal(done.completed, 54);
   assert.ok(done.nodes.every((n) => !n.locked));
 });
 
@@ -652,3 +658,205 @@ test('v4 keyboard finder: arrows clamp, Tab switches, Enter/Space mark, input un
   assert.equal(hitTest(L, f.x, f.y), L.diffs[0].id, 'finder lands on the diff');
 });
 
+
+// ---------- v5: festival scene, Living Differences, Daily Challenge,
+// onboarding, per-mode stats, save migration ----------
+
+test('v5 festival: four new objects, valid, in bounds, fairness intact', () => {
+  assert.deepEqual([...FESTIVAL_TYPES].sort(), ['banner', 'festdrum', 'kite', 'skylantern']);
+  const scene = SCENES.find((s) => s.id === 'festival');
+  assert.ok(scene && scene.layout === 'festival');
+  assert.equal(scene.name, 'Festival of Floating Lights');
+  for (const t of FESTIVAL_TYPES) assert.ok(scene.types.includes(t), `festival uses ${t}`);
+  for (const t of FESTIVAL_TYPES) assert.ok(OBJECT_TYPES.includes(t), `${t} is a known object type`);
+  const seen = new Set();
+  for (let seed = 1; seed <= 8; seed++) {
+    const { objects } = buildScene('festival', seed * 97, seed % 6);
+    assert.ok(objects.length >= 60 && objects.length <= 100, `festival density ${objects.length}`);
+    for (const o of objects) {
+      seen.add(o.type);
+      assert.ok(o.x >= 0 && o.y >= 0 && o.x + o.w <= SCENE_W && o.y + o.h <= SCENE_H, 'festival object in bounds');
+    }
+  }
+  for (const t of FESTIVAL_TYPES) assert.ok(seen.has(t), `festival renders ${t}`);
+  const { objects } = buildScene('festival', 42, 0);
+  const fresh = objects.filter((o) => FESTIVAL_TYPES.includes(o.type)).length;
+  assert.ok(fresh >= 10, `festival seed 42 has ${fresh} v5 objects`);
+  // festival levels are fair and solver-complete at every tier
+  for (let tier = 0; tier < 6; tier++) {
+    const L = buildLevel('festival', 500 + tier * 37, 3 + tier, tier);
+    assert.ok(levelIsFair(L), `festival tier ${tier} fair`);
+    assert.equal(solveLevel(L).length, L.diffCount);
+  }
+});
+
+test('v5 festival: detail mutations on festival objects are real and solver-found', () => {
+  let detailOnNew = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const L = buildLevel('festival', seed * 173, 8, 3);
+    const byId = new Map(L.left.map((o) => [o.id, o]));
+    for (const d of L.diffs) {
+      const target = byId.get(d.targetId);
+      if (d.type === 'detail' && target && FESTIVAL_TYPES.includes(target.type)) detailOnNew++;
+    }
+    assert.equal(solveLevel(L).length, 8);
+  }
+  assert.ok(detailOnNew >= 3, `found ${detailOnNew} detail diffs on v5 festival objects`);
+});
+
+test('v5 Living Differences: kinds derive from object type, remove never animates', () => {
+  assert.deepEqual([...ANIM_KINDS].sort(), ['bob', 'flicker', 'flutter', 'pulse']);
+  assert.equal(animKindFor('skylantern', 'detail'), 'flicker');
+  assert.equal(animKindFor('lantern', 'recolor'), 'flicker');
+  assert.equal(animKindFor('kite', 'flip'), 'flutter');
+  assert.equal(animKindFor('banner', 'move'), 'flutter');
+  assert.equal(animKindFor('buoy', 'resize'), 'bob');
+  assert.equal(animKindFor('festdrum', 'detail'), 'pulse');
+  assert.equal(animKindFor('book', 'detail'), 'pulse', 'detail on a still object pulses');
+  assert.equal(animKindFor('book', 'recolor'), null, 'plain recolor on a still object stays still');
+  assert.equal(animKindFor('skylantern', 'remove'), null, 'removed objects cannot animate');
+});
+
+test('v5 Living Differences: toggle and reduced motion freeze the pose, phase is deterministic', () => {
+  assert.deepEqual(animPhaseAt(800, 3, { enabled: false }), { phase: 0.5, active: false });
+  assert.deepEqual(animPhaseAt(800, 3, { reducedMotion: true }), { phase: 0.5, active: false });
+  assert.deepEqual(animPhaseAt(800, 3, { enabled: false, reducedMotion: false }).active, false);
+  const a = animPhaseAt(800, 3, {});
+  assert.equal(a.active, true);
+  assert.ok(a.phase >= 0 && a.phase <= 1);
+  assert.deepEqual(animPhaseAt(800, 3, {}), a, 'same inputs, same phase');
+  assert.notEqual(animPhaseAt(800, 4, {}).phase, a.phase, 'object ids offset the phase (no lockstep)');
+  assert.deepEqual(animPhaseAt(800 + 1600, 3, {}), a, 'phase is periodic');
+  // levels carry anim tags, and animated diffs are a real subset
+  let totalAnimated = 0;
+  for (const s of SCENES) {
+    const L = buildLevel(s.id, 4242, 8, 3);
+    const anim = animatedDiffs(L);
+    totalAnimated += anim.length;
+    for (const a2 of anim) {
+      assert.ok(ANIM_KINDS.includes(a2.kind));
+      assert.equal(L.diffs[a2.id].anim, a2.kind);
+      assert.equal(L.diffs[a2.id].animObjectId, a2.objectId);
+    }
+    for (const d of L.diffs) if (d.type === 'remove') assert.equal(d.anim, null);
+    assert.ok(levelIsFair(L), `${s.id} stays fair with anim tags`);
+  }
+  assert.ok(totalAnimated >= 9, `animated diffs appear across scenes (${totalAnimated})`);
+  const fest = buildLevel('festival', 99, 9, 4);
+  assert.ok(animatedDiffs(fest).length >= 2, 'festival hunts live');
+});
+
+test('v5 Daily Challenge: deterministic UTC seed, fair 8-diff level, own namespace', () => {
+  assert.equal(challengeSeed('2026-12-16'), challengeSeed('2026-12-16'));
+  assert.notEqual(challengeSeed('2026-12-16'), challengeSeed('2026-12-17'));
+  assert.notEqual(challengeSeed('2026-12-16'), dailySeed('2026-12-16'), 'challenge seed differs from the daily twin seed');
+  const a = dailyChallenge('2026-12-16');
+  const b = dailyChallenge('2026-12-16');
+  assert.equal(JSON.stringify(a.level), JSON.stringify(b.level), 'same day, byte-identical challenge');
+  assert.equal(a.diffs, 8);
+  assert.equal(a.seconds, 150);
+  assert.equal(a.level.diffCount, 8);
+  assert.ok(levelIsFair(a.level));
+  assert.equal(solveLevel(a.level).length, 8);
+  assert.equal(a.sceneId, a.level.scene.id);
+  assert.equal(MODES.challenge.diffs, 8);
+  assert.equal(MODES.challenge.timed, true);
+  // a week of challenges: every day fair, scenes vary
+  const scenes = new Set();
+  for (let d = 10; d < 17; d++) {
+    const ch = dailyChallenge(`2026-12-${d}`);
+    scenes.add(ch.sceneId);
+    assert.ok(levelIsFair(ch.level), `2026-12-${d} challenge fair`);
+  }
+  assert.ok(scenes.size >= 3, `challenge scenes rotate (${[...scenes].join(', ')})`);
+});
+
+test('v5 Daily Challenge streak: consecutive days extend, same day is idempotent, gaps restart', () => {
+  let s = challengeStreakNext(null, '2026-12-16');
+  assert.deepEqual(s, { lastDate: '2026-12-16', streak: 1, best: 1 });
+  s = challengeStreakNext(s, '2026-12-16');
+  assert.deepEqual(s, { lastDate: '2026-12-16', streak: 1, best: 1 }, 'same day does not double-count');
+  s = challengeStreakNext(s, '2026-12-17');
+  assert.deepEqual(s, { lastDate: '2026-12-17', streak: 2, best: 2 });
+  s = challengeStreakNext(s, '2026-12-19');
+  assert.deepEqual(s, { lastDate: '2026-12-19', streak: 1, best: 2 }, 'a skipped day restarts at 1, best kept');
+  s = challengeStreakNext(s, '2026-12-20');
+  assert.deepEqual(s, { lastDate: '2026-12-20', streak: 2, best: 2 });
+  // month boundary counts as consecutive
+  const m = challengeStreakNext({ lastDate: '2026-12-31', streak: 4, best: 4 }, '2027-01-01');
+  assert.deepEqual(m, { lastDate: '2027-01-01', streak: 5, best: 5 });
+});
+
+test('v5 onboarding: three steps, stepper walks, backs, skips and finishes', () => {
+  assert.equal(ONBOARDING_STEPS.length, 3);
+  for (const s of ONBOARDING_STEPS) assert.ok(s.title && s.body && s.action);
+  assert.equal(ONBOARDING_STEPS[2].action, 'start');
+  assert.deepEqual(onboardingNext(0, 'next'), { step: 1, done: false });
+  assert.deepEqual(onboardingNext(1, 'next'), { step: 2, done: false });
+  assert.deepEqual(onboardingNext(2, 'next'), { step: 2, done: true });
+  assert.deepEqual(onboardingNext(2, 'start'), { step: 2, done: true });
+  assert.deepEqual(onboardingNext(1, 'back'), { step: 0, done: false });
+  assert.deepEqual(onboardingNext(0, 'back'), { step: 0, done: false }, 'back clamps at step 1');
+  assert.deepEqual(onboardingNext(0, 'skip'), { step: 2, done: true });
+});
+
+test('v5 per-mode stats: aggregation is pure, accuracy is exact', () => {
+  const empty = {};
+  const one = recordModeStats(empty, 'challenge', 8, 2);
+  assert.deepEqual(empty, {}, 'input untouched');
+  assert.deepEqual(one.challenge, { found: 8, misses: 2, played: 1 });
+  const two = recordModeStats(one, 'challenge', 6, 4);
+  assert.deepEqual(two.challenge, { found: 14, misses: 6, played: 2 });
+  assert.equal(modeAccuracy(two, 'challenge'), 70);
+  assert.equal(modeAccuracy(two, 'expert'), null, 'unplayed mode has no accuracy');
+  const mixed = recordModeStats(two, 'expert', 9, 1);
+  assert.equal(modeAccuracy(mixed, 'expert'), 90);
+  assert.equal(modeAccuracy(mixed, 'challenge'), 70, 'modes aggregate independently');
+});
+
+test('v5 save migration: v4 progress survives, v5 fields default, junk degrades safely', () => {
+  const v4 = {
+    stars: { 0: 3, 5: 2, 47: 1, 99: 3, bad: 2 },
+    unlocked: 40,
+    daily: { '2026-12-15': { found: 8, total: 8, misses: 3, seq: 'GGG', variant: 'photo' } },
+    streak: 4, lastDaily: '2026-12-15',
+    stats: { found: 200, misses: 60, played: 30, bestStreak: 8 },
+    sceneStats: { harbor: { found: 26, misses: 6, played: 4 } },
+    muted: true, contrast: false, reducedMotion: true, colorblind: true,
+    blitzBoard: [{ name: 'HNA', score: 1240, found: 11, misses: 2, date: '2026-12-15' }],
+    initials: 'CRM', expertBest: 900,
+  };
+  const v5 = migrateSave(v4);
+  assert.equal(v5.version, 5);
+  assert.deepEqual(v5.stars, { 0: 3, 5: 2, 47: 1 }, 'stars kept, out-of-range dropped');
+  assert.equal(v5.unlocked, 40);
+  assert.equal(v5.streak, 4);
+  assert.deepEqual(v5.stats, v4.stats);
+  assert.deepEqual(v5.sceneStats, v4.sceneStats);
+  assert.deepEqual(v5.blitzBoard, v4.blitzBoard);
+  assert.equal(v5.expertBest, 900);
+  assert.equal(v5.muted, true);
+  assert.equal(v5.reducedMotion, true);
+  assert.deepEqual(v5.modeStats, {}, 'mode stats start empty');
+  assert.deepEqual(v5.dailyChallenge, { lastDate: '', streak: 0, best: 0, completed: {} });
+  assert.equal(v5.animatedDiffs, true, 'Living Differences default on');
+  assert.equal(v5.onboardingSeen, true, 'a returning v4 player skips onboarding');
+  // fresh player: onboarding pending, everything default
+  const fresh = migrateSave({});
+  assert.equal(fresh.onboardingSeen, false);
+  assert.equal(fresh.unlocked, 1);
+  assert.deepEqual(fresh.stars, {});
+  // junk input never crashes
+  for (const junk of [null, undefined, 42, 'save', []]) {
+    const m = migrateSave(junk);
+    assert.equal(m.version, 5);
+    assert.equal(m.unlocked, 1);
+  }
+  // unlocked clamps to the 54-level campaign; v5 saves round-trip
+  assert.equal(migrateSave({ unlocked: 999 }).unlocked, 54);
+  const again = migrateSave(v5);
+  assert.deepEqual(again.stars, v5.stars);
+  assert.equal(again.onboardingSeen, true);
+  assert.equal(migrateSave({ ...v5, onboardingSeen: false }).onboardingSeen, false, 'explicit false respected');
+  assert.equal(migrateSave({ ...v5, animatedDiffs: false }).animatedDiffs, false, 'Living toggle off respected');
+});

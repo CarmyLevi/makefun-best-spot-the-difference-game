@@ -13,6 +13,8 @@ import {
   addBlitzScore, blitzQualifies, sanitizeInitials, LEADERBOARD_MAX,
   OBSERVATORY_TYPES, SCENE_SOUND, sceneSound, findChime, ambienceNote,
   DAILY_VARIANTS, dailyVariant, recordSceneStats, sceneAccuracy,
+  HARBOR_TYPES, hintsAllowed, expertBonusFor, blinkSideAt, BLINK_INTERVAL_MS,
+  finderStep, markerFor, MARKER_SHAPES, campaignMapState,
 } from '../game/src/model.js';
 
 const quadrant = (z) => (z.x < SCENE_W / 2 ? 0 : 1) + (z.y < SCENE_H / 2 ? 0 : 2);
@@ -26,8 +28,8 @@ function sampleLevels() {
   return out;
 }
 
-test('seven scenes, each with 60-100 labelled objects', () => {
-  assert.equal(SCENES.length, 7);
+test('eight scenes, each with 60-100 labelled objects', () => {
+  assert.equal(SCENES.length, 8);
   for (const s of SCENES) {
     for (const seed of [42, 7, 1000, 2026]) {
       const { objects } = buildScene(s.id, seed, 0);
@@ -126,20 +128,20 @@ test('generation is deterministic: same seed, byte-identical level', () => {
 test('levelIsFair agrees with the independent checks above', () => {
   for (const L of sampleLevels()) assert.ok(levelIsFair(L));
 });
-test('campaign has 42 levels across 7 scenes and 6 tiers, difficulty rising', () => {
-  assert.equal(CAMPAIGN_LEVELS, 42);
+test('campaign has 48 levels across 8 scenes and 6 tiers, difficulty rising', () => {
+  assert.equal(CAMPAIGN_LEVELS, 48);
   const scenes = new Set(), tiers = new Set();
   const perScene = {};
   let prevDiffs = 0;
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 48; i++) {
     const c = campaignLevel(i);
     scenes.add(c.sceneId); tiers.add(c.tier);
     perScene[c.sceneId] = (perScene[c.sceneId] || 0) + 1;
     assert.ok(c.diffs >= 3 && c.diffs <= 10);
-    if (i >= 35) assert.ok(c.diffs >= prevDiffs - 2);
+    if (i >= 40) assert.ok(c.diffs >= prevDiffs - 2);
     prevDiffs = c.diffs;
   }
-  assert.equal(scenes.size, 7);
+  assert.equal(scenes.size, 8);
   assert.equal(tiers.size, 6);
   for (const s of SCENES) assert.equal(perScene[s.id], 6, `${s.id} appears once per tier`);
 });
@@ -332,9 +334,9 @@ test('Blitz leaderboard: sorted, capped at 10, initials sanitised, input untouch
   assert.ok(blitzQualifies(board, board[board.length - 1].score + 1));
 });
 
-test('v3 numbers line and mode roster agree with the game', () => {
-  assert.equal(NUMBERS_LINE, '7 scenes · 42 levels · 8 diff types · 6 modes · 2P duel · scene sound · daily variants');
-  assert.deepEqual(Object.keys(MODES).sort(), ['blitz', 'campaign', 'daily', 'duel', 'endless', 'mastery', 'zen']);
+test('v4 numbers line and mode roster agree with the game', () => {
+  assert.equal(NUMBERS_LINE, '8 scenes · 48 levels · 8 diff types · 7 modes · Blink Compare · 2P duel · scene sound');
+  assert.deepEqual(Object.keys(MODES).sort(), ['blitz', 'campaign', 'daily', 'duel', 'endless', 'expert', 'mastery', 'zen']);
   assert.equal(MODES.duel.players, 2);
   assert.equal(MODES.duel.missPenalty, 'turn');
 });
@@ -396,7 +398,7 @@ test('v3 scene sound: every scene has a distinct, sane profile', () => {
     for (const f of [...p.scale, p.miss, p.hint]) assert.ok(f >= 80 && f <= 1400, `${s.id} freq ${f} in synth range`);
     scales.add(p.scale.join(','));
   }
-  assert.equal(scales.size, 7, 'no two scenes share a scale');
+  assert.equal(scales.size, 8, 'no two scenes share a scale');
   assert.equal(sceneSound('nope'), SCENE_SOUND.atelier, 'unknown scene falls back');
 });
 
@@ -473,5 +475,180 @@ test('v3 per-scene stats: aggregation is pure, accuracy is exact', () => {
   assert.equal(sceneAccuracy(recordSceneStats({}, 'market', 0, 0), 'market'), null, 'no clicks, no accuracy');
   assert.equal(sceneAccuracy(recordSceneStats({}, 'market', 9, 1), 'market'), 90);
   assert.deepEqual(recordSceneStats(null, 'station', 4, 2).station, { found: 4, misses: 2, played: 1 });
+});
+
+// ---------- v4: harbor, Blink Compare, Expert, campaign map, markers, keyboard ----------
+
+test('v4 harbor: four new objects, valid, in bounds, fairness intact', () => {
+  assert.deepEqual([...HARBOR_TYPES].sort(), ['anchor', 'buoy', 'lighthouse', 'sailboat']);
+  const scene = SCENES.find((s) => s.id === 'harbor');
+  assert.ok(scene && scene.layout === 'harbor');
+  for (const t of HARBOR_TYPES) assert.ok(scene.types.includes(t), `harbor uses ${t}`);
+  const seen = new Set();
+  for (let seed = 1; seed <= 30; seed++) {
+    const { objects } = buildScene('harbor', seed * 83, seed % 6);
+    assert.ok(objects.length >= 60 && objects.length <= 100, `harbor density ${objects.length}`);
+    for (const o of objects) {
+      seen.add(o.type);
+      assert.ok(OBJECT_TYPES.includes(o.type), `known type ${o.type}`);
+      assert.ok(o.x >= 0 && o.y >= 0 && o.x + o.w <= SCENE_W && o.y + o.h <= SCENE_H, `${o.type} in bounds`);
+      assert.ok(Math.min(o.w, o.h) >= 24, `${o.type} above size floor`);
+    }
+  }
+  for (const t of HARBOR_TYPES) assert.ok(seen.has(t), `harbor renders ${t}`);
+  const { objects } = buildScene('harbor', 42, 0);
+  const fresh = objects.filter((o) => HARBOR_TYPES.includes(o.type)).length;
+  assert.ok(fresh >= 10, `harbor seed 42 has ${fresh} v4 objects`);
+});
+
+test('v4 harbor: detail mutations on harbor objects are real and solver-found', () => {
+  let detailOnNew = 0;
+  for (let seed = 1; seed <= 80 && detailOnNew < 3; seed++) {
+    const L = buildLevel('harbor', seed * 151, 8, 3);
+    assert.ok(levelIsFair(L));
+    const leftById = new Map(L.left.map((o) => [o.id, o]));
+    for (const d of L.diffs) {
+      const target = leftById.get(d.targetId);
+      if (d.type === 'detail' && target && HARBOR_TYPES.includes(target.type)) {
+        detailOnNew++;
+        const right = L.right.find((o) => o.id === d.targetId);
+        assert.notEqual(JSON.stringify(right), JSON.stringify(target), `${target.type} detail changed`);
+        assert.ok(solveLevel(L).includes(d.id));
+      }
+    }
+  }
+  assert.ok(detailOnNew >= 3, `found ${detailOnNew} detail diffs on v4 harbor objects`);
+});
+
+test('v4 Blink Compare: alternates on schedule, hold pins original, reduced motion never flickers', () => {
+  assert.equal(BLINK_INTERVAL_MS, 500);
+  assert.equal(blinkSideAt(0, { auto: true }), 'shifted');
+  assert.equal(blinkSideAt(499, { auto: true }), 'shifted');
+  assert.equal(blinkSideAt(500, { auto: true }), 'original');
+  assert.equal(blinkSideAt(999, { auto: true }), 'original');
+  assert.equal(blinkSideAt(1000, { auto: true }), 'shifted');
+  assert.equal(blinkSideAt(1500, { auto: true }), 'original');
+  // hold wins over the clock, at any phase
+  assert.equal(blinkSideAt(0, { auto: true, held: true }), 'original');
+  assert.equal(blinkSideAt(123456, { auto: true, held: true }), 'original');
+  // reduced motion: no auto-flicker ever, but the manual hold still peeks
+  for (const t of [0, 500, 1000, 5000, 99999]) {
+    assert.equal(blinkSideAt(t, { auto: true, reducedMotion: true }), 'shifted');
+  }
+  assert.equal(blinkSideAt(500, { auto: true, reducedMotion: true, held: true }), 'original');
+  // blink off entirely: always the normal shifted view
+  assert.equal(blinkSideAt(500, {}), 'shifted');
+  assert.equal(blinkSideAt(500, { auto: false }), 'shifted');
+});
+
+test('v4 Expert: no hints, tight clock, steep miss cost, bonus pays and sums', () => {
+  const ex = MODES.expert;
+  assert.equal(ex.timed, true);
+  assert.equal(ex.seconds, 75);
+  assert.ok(ex.seconds < MODES.blitz.seconds, 'expert clock is tighter than blitz');
+  assert.equal(ex.missSeconds, 8);
+  assert.equal(ex.diffs, 9);
+  assert.equal(ex.tier, 4);
+  assert.equal(hintsAllowed('expert'), false);
+  for (const m of ['campaign', 'blitz', 'zen', 'daily', 'endless', 'mastery', 'duel']) {
+    assert.equal(hintsAllowed(m), true, `${m} keeps hints`);
+  }
+  assert.equal(expertBonusFor(9, 'expert'), 225);
+  assert.equal(expertBonusFor(0, 'expert'), 0);
+  assert.equal(expertBonusFor(9, 'campaign'), 0);
+  const b = scoreBreakdown(9, 2, 0, 4, 61, true);
+  assert.equal(b.expertBonus, 225);
+  assert.equal(b.total, scoreFor(9, 2, 0, 4) + 225);
+  assert.equal(Math.max(0, b.foundPts + b.streakPts - b.missPenalty - b.hintPenalty) + b.expertBonus, b.total);
+  assert.equal(scoreBreakdown(9, 2, 0, 4, 61).expertBonus, 0, 'non-expert breakdown unchanged');
+  // an Expert-shaped level (9 diffs, tier 4) is fair and solvable on every scene
+  for (const s of SCENES) {
+    const L = buildLevel(s.id, 2026, ex.diffs, ex.tier);
+    assert.ok(levelIsFair(L), `${s.id} expert level fair`);
+    assert.equal(solveLevel(L).length, 9);
+  }
+});
+
+test('v4 campaign map: nodes, locks, next level and per-scene progress are exact', () => {
+  const fresh = campaignMapState({}, 1);
+  assert.equal(fresh.nodes.length, 48);
+  assert.equal(fresh.maxStars, 144);
+  assert.equal(fresh.totalStars, 0);
+  assert.equal(fresh.completed, 0);
+  assert.equal(fresh.nextIndex, 0);
+  assert.equal(fresh.nodes[0].current, true);
+  assert.equal(fresh.nodes[0].locked, false);
+  assert.equal(fresh.nodes[1].locked, true);
+  assert.equal(fresh.perScene.length, 8);
+  for (const ps of fresh.perScene) {
+    assert.equal(ps.levels, 6);
+    assert.equal(ps.max, 18);
+    assert.equal(ps.stars, 0);
+    assert.equal(ps.cleared, 0);
+  }
+  const stars = { 0: 3, 1: 2, 2: 3, 8: 1, 15: 3 };
+  const mid = campaignMapState(stars, 4);
+  assert.equal(mid.totalStars, 12);
+  assert.equal(mid.completed, 5);
+  assert.equal(mid.nextIndex, 3, 'next is the first unlocked uncleared node');
+  assert.equal(mid.nodes[3].current, true);
+  assert.equal(mid.nodes[4].locked, true);
+  const atelier = mid.perScene.find((p) => p.sceneId === 'atelier');
+  assert.equal(atelier.stars, 4, 'atelier: levels 0 (3★) + 8 (1★)');
+  assert.equal(atelier.cleared, 2);
+  const harbor = mid.perScene.find((p) => p.sceneId === 'harbor');
+  assert.equal(harbor.stars, 3, 'harbor: level 15 (3★)');
+  // node scene/tier agree with campaignLevel everywhere
+  for (const n of mid.nodes) {
+    const c = campaignLevel(n.index);
+    assert.equal(n.sceneId, c.sceneId);
+    assert.equal(n.tier, c.tier);
+  }
+  const done = campaignMapState(Object.fromEntries(Array.from({ length: 48 }, (_, i) => [i, 3])), 48);
+  assert.equal(done.totalStars, 144);
+  assert.equal(done.completed, 48);
+  assert.ok(done.nodes.every((n) => !n.locked));
+});
+
+test('v4 markers: every find gets a distinct shape+number, never colour alone', () => {
+  assert.equal(MARKER_SHAPES.length, 8);
+  const shapes = new Set();
+  for (let i = 0; i < 10; i++) {
+    const m = markerFor(i);
+    assert.equal(m.label, i + 1, 'label is the find number');
+    assert.ok(MARKER_SHAPES.includes(m.shape));
+    if (i < 8) shapes.add(m.shape);
+  }
+  assert.equal(shapes.size, 8, 'first eight finds all carry different shapes');
+  assert.equal(markerFor(8).shape, markerFor(0).shape, 'shapes cycle after eight');
+  assert.notEqual(markerFor(8).label, markerFor(0).label, 'but numbers still differ');
+  assert.deepEqual(markerFor(0), { shape: 'diamond', label: 1 });
+  assert.deepEqual(markerFor(-5), { shape: 'diamond', label: 1 }, 'negative order clamps');
+});
+
+test('v4 keyboard finder: arrows clamp, Tab switches, Enter/Space mark, input untouched', () => {
+  const start = { panel: 0, x: 100, y: 100 };
+  assert.deepEqual(finderStep(start, 'ArrowRight'), { finder: { panel: 0, x: 108, y: 100 }, action: null });
+  assert.deepEqual(finderStep(start, 'ArrowDown', true).finder, { panel: 0, x: 100, y: 124 }, 'shift = fast step');
+  assert.equal(finderStep({ panel: 0, x: 2, y: 2 }, 'ArrowLeft').finder.x, 0, 'clamped left');
+  assert.equal(finderStep({ panel: 0, x: 2, y: 2 }, 'ArrowUp').finder.y, 0, 'clamped top');
+  assert.equal(finderStep({ panel: 1, x: SCENE_W - 2, y: SCENE_H - 2 }, 'ArrowRight').finder.x, SCENE_W, 'clamped right');
+  assert.equal(finderStep({ panel: 1, x: SCENE_W - 2, y: SCENE_H - 2 }, 'ArrowDown').finder.y, SCENE_H, 'clamped bottom');
+  const sw = finderStep(start, 'Tab');
+  assert.equal(sw.action, 'switch');
+  assert.equal(sw.finder.panel, 1);
+  assert.equal(finderStep(sw.finder, 'Tab').finder.panel, 0);
+  assert.equal(finderStep(start, 'Enter').action, 'mark');
+  assert.equal(finderStep(start, ' ').action, 'mark');
+  assert.equal(finderStep(start, 'x').action, null);
+  assert.deepEqual(start, { panel: 0, x: 100, y: 100 }, 'input finder not mutated');
+  // keyboard play can reach a real difference and mark it through hitTest
+  const L = buildLevel('harbor', 777, 9, 4);
+  const z = L.diffs[0].zones[0];
+  let f = { panel: 0, x: 0, y: 0 };
+  for (let i = 0; i < 200 && Math.abs(f.x - z.x) > 8; i++) f = finderStep(f, f.x < z.x ? 'ArrowRight' : 'ArrowLeft').finder;
+  for (let i = 0; i < 200 && Math.abs(f.y - z.y) > 8; i++) f = finderStep(f, f.y < z.y ? 'ArrowDown' : 'ArrowUp').finder;
+  assert.equal(finderStep(f, 'Enter').action, 'mark');
+  assert.equal(hitTest(L, f.x, f.y), L.diffs[0].id, 'finder lands on the diff');
 });
 

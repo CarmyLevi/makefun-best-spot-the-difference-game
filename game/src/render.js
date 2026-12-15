@@ -71,6 +71,25 @@ function drawDecor(ctx, scene) {
       ctx.beginPath(); ctx.arc(gx, gy, gr, 0, 7); ctx.stroke();
       ctx.beginPath(); ctx.arc(gx, gy, gr * 0.4, 0, 7); ctx.stroke();
     }
+    // pinned sketches + paint-splatter trail: the working wall of a painter
+    for (const [sx, sy, rot] of [[128, 46, -0.06], [392, 44, 0.05], [160, 84, 0.03]]) {
+      ctx.save(); ctx.translate(sx, sy); ctx.rotate(rot);
+      ctx.fillStyle = 'rgba(245,238,221,0.9)'; ctx.fillRect(-17, -13, 34, 26);
+      ctx.strokeStyle = 'rgba(74,66,56,0.8)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(-10, 6); ctx.lineTo(-2, -6); ctx.lineTo(6, 2); ctx.lineTo(12, -4); ctx.stroke();
+      ctx.fillStyle = '#d95f4b'; ctx.beginPath(); ctx.arc(0, -12, 2.5, 0, 7); ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = 'rgba(217,95,75,0.5)';
+    for (const [px, py, pr] of [[36, 100, 3], [48, 92, 2], [486, 104, 3], [474, 94, 2], [250, 18, 2]]) {
+      ctx.beginPath(); ctx.arc(px, py, pr, 0, 7); ctx.fill();
+    }
+    // big wall-clock silhouette behind the twins (backdrop, same on both)
+    ctx.strokeStyle = 'rgba(232,179,75,0.28)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(SCENE_W / 2, 62, 44, 0, 7); ctx.stroke();
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(SCENE_W / 2, 62); ctx.lineTo(SCENE_W / 2 + 16, 44); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(SCENE_W / 2, 62); ctx.lineTo(SCENE_W / 2 - 8, 34); ctx.stroke();
   } else if (scene.layout === 'shelves') {
     ctx.fillStyle = 'rgba(0,0,0,0.22)';
     ctx.fillRect(0, 0, 18, SCENE_H); ctx.fillRect(SCENE_W - 18, 0, 18, SCENE_H);
@@ -265,6 +284,131 @@ export function drawObject(ctx, o, opts = {}) {
       ctx.fillStyle = lite; ctx.beginPath(); ctx.arc(w * 0.2, -h * 0.24, w * 0.08, 0, 7); ctx.fill();
       break;
     }
+    case 'palette': {
+      // painter's palette: wooden kidney board, thumb hole, paint blobs whose
+      // colours rotate with 'detail' and whose number follows 'count'
+      ctx.fillStyle = '#c98d54';
+      ctx.beginPath(); ctx.ellipse(0, 0, w * 0.48, h * 0.38, -0.25, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#8a5a30'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath(); ctx.ellipse(-w * 0.3, h * 0.12, w * 0.09, h * 0.09, 0, 0, 7); ctx.fill();
+      const paints = [c, '#d95f4b', '#4ba3d9', '#7bc96f', '#b07fe0', '#e8b34b'];
+      const blobs = Math.min(6, o.count + 2);
+      for (let i = 0; i < blobs; i++) {
+        const a = -2.4 + i * 0.62;
+        ctx.fillStyle = paints[(i + o.detail) % paints.length];
+        ctx.beginPath(); ctx.arc(Math.cos(a) * w * 0.3, Math.sin(a) * h * 0.22, w * 0.1, 0, 7); ctx.fill();
+      }
+      ctx.fillStyle = '#efe6d0';
+      ctx.beginPath(); ctx.arc(w * 0.18, h * 0.14, w * 0.07, 0, 7); ctx.fill();
+      break;
+    }
+    case 'brush': {
+      // brush jar: 'count' brushes lean out of the pot, tip colours rotate
+      ctx.fillStyle = c; rr(ctx, -w * 0.3, h * 0.02, w * 0.6, h * 0.44, 4); ctx.fill();
+      ctx.fillStyle = dark; ctx.fillRect(-w * 0.34, -h * 0.04, w * 0.68, h * 0.1);
+      const tips = ['#d95f4b', '#4ba3d9', '#e8b34b', '#7bc96f', '#b07fe0'];
+      const brushes = Math.min(5, o.count + 1);
+      for (let i = 0; i < brushes; i++) {
+        const lean = -0.35 + i * 0.22;
+        const bx = -w * 0.18 + i * w * 0.11;
+        ctx.strokeStyle = '#a8763e'; ctx.lineWidth = Math.max(2, w * 0.06);
+        ctx.beginPath(); ctx.moveTo(bx, h * 0.06); ctx.lineTo(bx + Math.sin(lean) * w * 0.3, -h * 0.4); ctx.stroke();
+        ctx.fillStyle = tips[(i + o.detail) % tips.length];
+        ctx.beginPath(); ctx.ellipse(bx + Math.sin(lean) * w * 0.32, -h * 0.44, w * 0.06, h * 0.09, lean, 0, 7); ctx.fill();
+      }
+      ctx.fillStyle = lite;
+      for (let i = 0; i < o.count; i++) ctx.fillRect(-w * 0.2 + i * w * 0.14, h * 0.22, w * 0.07, 3);
+      break;
+    }
+    case 'wallclock': {
+      // the atelier wall clock: pendulum case, hands jump with 'detail'
+      ctx.fillStyle = dark; rr(ctx, -w * 0.34, -h * 0.48, w * 0.68, h * 0.96, 6); ctx.fill();
+      ctx.fillStyle = '#efe6d0'; ctx.beginPath(); ctx.arc(0, -h * 0.2, w * 0.3, 0, 7); ctx.fill();
+      ctx.strokeStyle = c; ctx.lineWidth = w * 0.07; ctx.stroke();
+      ctx.strokeStyle = '#333'; ctx.lineWidth = 2;
+      for (let i = 0; i < 12; i++) {
+        const a = i * Math.PI / 6;
+        ctx.beginPath(); ctx.moveTo(Math.cos(a) * w * 0.23, -h * 0.2 + Math.sin(a) * w * 0.23); ctx.lineTo(Math.cos(a) * w * 0.27, -h * 0.2 + Math.sin(a) * w * 0.27); ctx.stroke();
+      }
+      const ha = -Math.PI / 2 + (o.detail * 3 + 2) * Math.PI / 6;
+      const ma = -Math.PI / 2 + (o.detail * 5 + 1) * Math.PI / 9;
+      ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(0, -h * 0.2); ctx.lineTo(Math.cos(ha) * w * 0.16, -h * 0.2 + Math.sin(ha) * w * 0.16); ctx.stroke();
+      ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -h * 0.2); ctx.lineTo(Math.cos(ma) * w * 0.24, -h * 0.2 + Math.sin(ma) * w * 0.24); ctx.stroke();
+      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(0, -h * 0.2, 3, 0, 7); ctx.fill();
+      const pa = (o.detail - 1.5) * 0.22;
+      ctx.strokeStyle = '#e8b34b'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(0, h * 0.02); ctx.lineTo(Math.sin(pa) * w * 0.2, h * 0.3); ctx.stroke();
+      ctx.fillStyle = '#ffd24b'; ctx.beginPath(); ctx.arc(Math.sin(pa) * w * 0.2, h * 0.32, w * 0.09, 0, 7); ctx.fill();
+      break;
+    }
+    case 'easel': {
+      // mini easel: the painting on it swaps subject with 'detail'
+      ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = Math.max(2.5, w * 0.08);
+      ctx.beginPath(); ctx.moveTo(-w * 0.3, h * 0.48); ctx.lineTo(0, -h * 0.44); ctx.lineTo(w * 0.3, h * 0.48); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-w * 0.22, h * 0.3); ctx.lineTo(w * 0.22, h * 0.3); ctx.stroke();
+      ctx.fillStyle = '#efe6d0'; ctx.fillRect(-w * 0.34, -h * 0.36, w * 0.68, h * 0.52);
+      ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.strokeRect(-w * 0.34, -h * 0.36, w * 0.68, h * 0.52);
+      const sub = o.detail % 4;
+      if (sub === 0) { // sun over hills
+        ctx.fillStyle = '#e8b34b'; ctx.beginPath(); ctx.arc(-w * 0.14, -h * 0.2, w * 0.11, 0, 7); ctx.fill();
+        ctx.fillStyle = '#7bc96f'; ctx.beginPath(); ctx.moveTo(-w * 0.34, h * 0.16); ctx.lineTo(-w * 0.05, -h * 0.02); ctx.lineTo(w * 0.16, h * 0.16); ctx.fill();
+      } else if (sub === 1) { // house
+        ctx.fillStyle = '#d95f4b'; ctx.fillRect(-w * 0.12, -h * 0.06, w * 0.26, h * 0.2);
+        ctx.beginPath(); ctx.moveTo(-w * 0.16, -h * 0.06); ctx.lineTo(w * 0.01, -h * 0.22); ctx.lineTo(w * 0.18, -h * 0.06); ctx.fill();
+        ctx.fillStyle = '#4ba3d9'; ctx.fillRect(-w * 0.05, h * 0.02, w * 0.09, h * 0.12);
+      } else if (sub === 2) { // mountain
+        ctx.fillStyle = '#4ba3d9';
+        ctx.beginPath(); ctx.moveTo(-w * 0.28, h * 0.16); ctx.lineTo(-w * 0.04, -h * 0.26); ctx.lineTo(w * 0.2, h * 0.16); ctx.fill();
+        ctx.fillStyle = '#efe6d0'; ctx.beginPath(); ctx.moveTo(-w * 0.12, -h * 0.14); ctx.lineTo(-w * 0.04, -h * 0.26); ctx.lineTo(w * 0.04, -h * 0.14); ctx.fill();
+      } else { // boat
+        ctx.strokeStyle = '#4ba3d9'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(-w * 0.3, h * 0.08); ctx.lineTo(w * 0.3, h * 0.08); ctx.stroke();
+        ctx.fillStyle = '#d95f4b';
+        ctx.beginPath(); ctx.moveTo(-w * 0.16, h * 0.06); ctx.lineTo(w * 0.16, h * 0.06); ctx.lineTo(w * 0.08, h * 0.16); ctx.lineTo(-w * 0.08, h * 0.16); ctx.fill();
+        ctx.fillStyle = '#efe6d0';
+        ctx.beginPath(); ctx.moveTo(0, -h * 0.28); ctx.lineTo(0, h * 0.04); ctx.lineTo(w * 0.16, h * 0.04); ctx.fill();
+      }
+      break;
+    }
+    case 'painttube': {
+      // paint tube: body colour is the paint, label stripes follow 'count'
+      ctx.fillStyle = c; rr(ctx, -w * 0.2, -h * 0.28, w * 0.4, h * 0.62, 4); ctx.fill();
+      ctx.fillStyle = dark; ctx.fillRect(-w * 0.13, -h * 0.44, w * 0.26, h * 0.16);
+      ctx.fillStyle = lite; ctx.fillRect(-w * 0.2, h * 0.26, w * 0.4, h * 0.08);
+      ctx.fillStyle = '#efe6d0'; ctx.fillRect(-w * 0.2, -h * 0.12, w * 0.4, h * 0.3);
+      ctx.fillStyle = dark;
+      for (let i = 0; i < o.count; i++) ctx.fillRect(-w * 0.13, -h * 0.05 + i * h * 0.08, w * 0.26, 2.5);
+      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(w * 0.08, -h * 0.2 + o.detail * 2, w * 0.07, 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(-w * 0.15, -h * 0.24, w * 0.07, h * 0.5);
+      break;
+    }
+    case 'sketch': {
+      // pinned sketch paper: pencil subject swaps with 'detail', hatching
+      // lines follow 'count'
+      ctx.fillStyle = '#f5eedd'; ctx.fillRect(-w * 0.4, -h * 0.44, w * 0.8, h * 0.88);
+      ctx.strokeStyle = c; ctx.lineWidth = 2.5; ctx.strokeRect(-w * 0.4, -h * 0.44, w * 0.8, h * 0.88);
+      ctx.fillStyle = '#d95f4b'; ctx.beginPath(); ctx.arc(0, -h * 0.4, w * 0.06, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#4a4238'; ctx.lineWidth = 2;
+      const sub = o.detail % 4;
+      if (sub === 0) { // house outline
+        ctx.strokeRect(-w * 0.18, -h * 0.05, w * 0.36, h * 0.28);
+        ctx.beginPath(); ctx.moveTo(-w * 0.22, -h * 0.05); ctx.lineTo(0, -h * 0.24); ctx.lineTo(w * 0.22, -h * 0.05); ctx.stroke();
+      } else if (sub === 1) { // star outline
+        ctx.beginPath();
+        for (let i = 0; i <= 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? w * 0.1 : w * 0.22; const px = Math.cos(a) * rad, py = -h * 0.02 + Math.sin(a) * rad; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+        ctx.stroke();
+      } else if (sub === 2) { // flower
+        for (let i = 0; i < 5; i++) { const a = i * Math.PI * 2 / 5; ctx.beginPath(); ctx.arc(Math.cos(a) * w * 0.13, -h * 0.1 + Math.sin(a) * w * 0.13, w * 0.09, 0, 7); ctx.stroke(); }
+        ctx.beginPath(); ctx.moveTo(0, h * 0.02); ctx.lineTo(0, h * 0.3); ctx.stroke();
+      } else { // boat
+        ctx.beginPath(); ctx.moveTo(-w * 0.2, h * 0.12); ctx.lineTo(w * 0.2, h * 0.12); ctx.lineTo(w * 0.12, h * 0.24); ctx.lineTo(-w * 0.12, h * 0.24); ctx.closePath(); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, -h * 0.26); ctx.lineTo(0, h * 0.1); ctx.lineTo(w * 0.16, h * 0.1); ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(74,66,56,0.55)'; ctx.lineWidth = 1.5;
+      for (let i = 0; i < o.count; i++) { ctx.beginPath(); ctx.moveTo(-w * 0.3, h * 0.3 + i * 4); ctx.lineTo(-w * 0.08, h * 0.3 + i * 4); ctx.stroke(); }
+      break;
+    }
     default: {
       ctx.fillStyle = c; rr(ctx, -w / 2, -h / 2, w, h, 5); ctx.fill();
     }
@@ -277,6 +421,33 @@ export function drawScene(ctx, scene, objects, opts = {}) {
   drawBackdrop(ctx, scene, opts);
   const sorted = objects.slice().sort((a, b) => a.y - b.y);
   for (const o of sorted) drawObject(ctx, o, opts);
+}
+
+// Expanding burst that plays once when a difference is found: `t` runs
+// 0..1 over ~700ms; the ring grows past the found ring while fading out,
+// with four spark ticks. Callers skip it under reduced motion.
+export function drawRingBurst(ctx, x, y, r, t) {
+  if (t < 0 || t > 1) return;
+  ctx.save();
+  const ease = 1 - (1 - t) * (1 - t);
+  ctx.globalAlpha = 1 - t;
+  ctx.strokeStyle = '#ffd24b';
+  ctx.lineWidth = 3;
+  ctx.shadowColor = 'rgba(255,210,75,0.9)';
+  ctx.shadowBlur = 12;
+  ctx.beginPath(); ctx.arc(x, y, r + ease * 26, 0, 7); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2 + 0.4;
+    const d0 = r + 6 + ease * 20, d1 = d0 + 8;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * d0, y + Math.sin(a) * d0);
+    ctx.lineTo(x + Math.cos(a) * d1, y + Math.sin(a) * d1);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // gold ring marking a found difference (drawn on BOTH panels)

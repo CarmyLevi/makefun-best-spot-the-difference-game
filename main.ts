@@ -1,5 +1,5 @@
 // Twinlight Atelier (Node 22, standard library only): a spot-the-difference game —
-// 6 scenes · 36 levels · 8 diff types · Campaign/Blitz/Zen/Daily/Endless · Mastery.
+// 6 scenes · 36 levels · 8 diff types · 6 modes · 2P duel · Mastery.
 // The game is this directory's game/ folder, plain static files a desktop browser loads
 // offline (game/index.html and its ES modules, no library and no network request), and
 // this program hands it in: it copies game/ and screenshots/ from beside this file to
@@ -7,7 +7,11 @@
 // vendored make.fun library. Scenes are generated procedurally from a seeded RNG and
 // every difference is a controlled, fairness-tested mutation (see tests/game.test.mjs:
 // exactly N diffs per level, no overlap, quadrant spread, 24px min-size floor,
-// generous hit radius, moved objects clickable at both homes).
+// generous hit radius, moved objects clickable at both homes). The painter-clockmaker
+// hero scene carries six v2 props (palette, brush jar, wall clock, easel, paint tube,
+// sketch) with detail mutations, scenes hold 60-100 objects, and the pure model also
+// carries the score breakdown, the pass-and-play 2P duel rules, and the local Blitz
+// top-10 leaderboard — each asserted by the same test suite.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:

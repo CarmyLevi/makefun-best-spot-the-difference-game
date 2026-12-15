@@ -1,7 +1,11 @@
 // Twinlight Atelier — pure game model (no DOM). Seeded procedural scenes, controlled
 // mutations, tested fairness. Imported by the browser UI and by node --test alike.
 //
-// Systems line: 6 scenes · 36 levels · 8 diff types · 5 modes · endless · mastery.
+// Systems line: 6 scenes · 36 levels · 8 diff types · 6 modes · 2P duel · mastery.
+// V2 adds six painter-clockmaker props (palette, brush jar, wall clock, easel,
+// paint tube, sketch) with detail mutations (clock hands, brush counts, paint
+// colours), denser scenes (60-100 objects), a score breakdown, a pass-and-play
+// 2P duel, and a local Blitz leaderboard — all pure functions tested below.
 // Fairness guarantees enforced here and proven in tests/game.test.mjs:
 //   - every level has exactly N registered differences
 //   - no two differences overlap (centres at least MIN_DIFF_GAP apart)
@@ -43,14 +47,25 @@ function shuffle(r, arr) {
 // ---------- scenes ----------
 export const DIFF_TYPES = ['remove', 'add', 'recolor', 'resize', 'flip', 'move', 'swap', 'detail'];
 
+// The six v2 atelier props. Each is asymmetric (so 'flip' shows) and carries a
+// detail mutation: wall-clock hands jump, brush counts change, palette paint
+// colours rotate, easel paintings swap subject, tube labels restripe, sketches
+// redraw. They live in the hero Atelier (and sketches in the Library).
+export const ATELIER_TYPES = ['palette', 'brush', 'wallclock', 'easel', 'painttube', 'sketch'];
+export const OBJECT_TYPES = [
+  'clock', 'book', 'bottle', 'jar', 'gear', 'candle', 'frame', 'key', 'plant',
+  'globe', 'star', 'cup', 'lantern', 'hat', ...ATELIER_TYPES,
+];
+
 export const SCENES = [
   { id: 'atelier', name: 'Twinlight Atelier', tag: 'the twin canvases shifted again',
     wall: ['#2c2440', '#1d1830'], floor: '#4a3423', accent: '#e8b34b', glow: '#ffd98a',
-    types: ['clock', 'frame', 'bottle', 'jar', 'gear', 'candle', 'book', 'key', 'plant', 'globe', 'star', 'cup'],
+    types: ['palette', 'brush', 'wallclock', 'easel', 'painttube', 'sketch',
+      'clock', 'frame', 'bottle', 'jar', 'gear', 'candle', 'book', 'key', 'plant', 'globe', 'star', 'cup'],
     layout: 'atelier' },
   { id: 'library', name: 'The Candlelit Library', tag: 'someone reshelved the night',
     wall: ['#33241c', '#201510'], floor: '#3a2417', accent: '#d98e4a', glow: '#ffc98a',
-    types: ['book', 'candle', 'globe', 'key', 'clock', 'jar', 'frame', 'cup', 'star', 'plant'],
+    types: ['book', 'candle', 'globe', 'key', 'clock', 'jar', 'frame', 'cup', 'star', 'plant', 'sketch'],
     layout: 'shelves' },
   { id: 'kitchen', name: 'The Midnight Kitchen', tag: 'the pantry rearranged itself',
     wall: ['#26382e', '#16241c'], floor: '#43301f', accent: '#9fd08a', glow: '#ffe9a8',
@@ -77,21 +92,21 @@ const PALETTE = ['#e8b34b', '#d95f4b', '#4ba3d9', '#7bc96f', '#b07fe0', '#e07fb0
 export function zonesFor(layout) {
   const shelf = (y, n, x0 = 30, x1 = 490) => ({ y, n, x0, x1 });
   switch (layout) {
-    case 'atelier': return [shelf(118, 10), shelf(208, 11), shelf(298, 11), shelf(388, 10), shelf(478, 10), shelf(522, 8)];
-    case 'shelves': return [shelf(100, 11), shelf(188, 12), shelf(276, 12), shelf(364, 11), shelf(452, 10), shelf(520, 8)];
-    case 'counter': return [shelf(122, 10), shelf(208, 11), shelf(294, 11), shelf(380, 10), shelf(462, 10), shelf(518, 9)];
-    case 'glass': return [shelf(130, 10), shelf(218, 11), shelf(306, 11), shelf(394, 10), shelf(472, 10), shelf(520, 9)];
-    case 'platform': return [shelf(118, 10), shelf(204, 11), shelf(290, 11), shelf(376, 10), shelf(458, 10), shelf(518, 9)];
-    case 'stalls': return [shelf(134, 10), shelf(222, 11), shelf(310, 11), shelf(398, 10), shelf(474, 10), shelf(520, 9)];
+    case 'atelier': return [shelf(118, 14), shelf(208, 15), shelf(298, 15), shelf(388, 14), shelf(478, 13), shelf(522, 11)];
+    case 'shelves': return [shelf(100, 14), shelf(188, 15), shelf(276, 15), shelf(364, 14), shelf(452, 13), shelf(520, 10)];
+    case 'counter': return [shelf(122, 13), shelf(208, 14), shelf(294, 14), shelf(380, 13), shelf(462, 13), shelf(518, 11)];
+    case 'glass': return [shelf(130, 13), shelf(218, 14), shelf(306, 14), shelf(394, 13), shelf(472, 13), shelf(520, 11)];
+    case 'platform': return [shelf(118, 13), shelf(204, 14), shelf(290, 14), shelf(376, 13), shelf(458, 13), shelf(518, 11)];
+    case 'stalls': return [shelf(134, 13), shelf(222, 14), shelf(310, 14), shelf(398, 13), shelf(474, 13), shelf(520, 11)];
     default: return [shelf(150, 10), shelf(300, 11), shelf(450, 10)];
   }
 }
 
 function makeObject(r, scene, id, cx, cy, tier) {
   const type = pick(r, scene.types);
-  const base = 34 + r() * 12 - tier * 1.2; // harder tiers draw slightly smaller props
-  const w = Math.max(28, Math.round(base));
-  const h = Math.max(28, Math.round(base * (0.85 + r() * 0.4)));
+  const base = 31 + r() * 10 - tier * 1.0; // harder tiers draw slightly smaller props
+  const w = Math.max(26, Math.round(base));
+  const h = Math.max(26, Math.round(base * (0.85 + r() * 0.4)));
   return {
     id, type,
     x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), w, h,
@@ -102,7 +117,7 @@ function makeObject(r, scene, id, cx, cy, tier) {
   };
 }
 
-// Build the base (left) scene: 40-80 labelled primitive objects, plus reserved
+// Build the base (left) scene: 60-100 labelled primitive objects, plus reserved
 // empty cells that 'add' / 'move' mutations can land in without colliding.
 export function buildScene(sceneId, seed, tier = 0) {
   const scene = SCENES.find((s) => s.id === sceneId) || SCENES[0];
@@ -115,7 +130,7 @@ export function buildScene(sceneId, seed, tier = 0) {
     for (let i = 0; i < z.n; i++) {
       const cx = z.x0 + step * (i + 0.5) + (r() - 0.5) * 10;
       const cy = z.y + (r() - 0.5) * 8;
-      if (r() < 0.10) { empties.push({ x: Math.round(cx), y: Math.round(cy) }); continue; }
+      if (r() < 0.08) { empties.push({ x: Math.round(cx), y: Math.round(cy) }); continue; }
       const o = makeObject(r, scene, id++, cx, cy, tier);
       o.x = Math.max(2, Math.min(SCENE_W - o.w - 2, o.x));
       o.y = Math.max(2, Math.min(SCENE_H - o.h - 2, o.y));
@@ -354,6 +369,32 @@ export function starsFor(misses, hintsUsed) {
   if (misses <= 4) return 2;
   return 1;
 }
+// The result-screen breakdown: every component of the score, the accuracy,
+// and why the star count landed where it did. `total` is scoreFor() by
+// construction, so the screen can never disagree with the HUD.
+export function scoreBreakdown(found, misses, hintsUsed, streak = 0, elapsedSec = 0) {
+  const foundPts = found * 100;
+  const streakPts = streak * 15;
+  const missPenalty = misses * 25;
+  const hintPenalty = hintsUsed * 40;
+  const stars = starsFor(misses, hintsUsed);
+  const starReason = stars === 3
+    ? '3 stars: at most one miss and no hints — clean hunt.'
+    : stars === 2
+      ? (hintsUsed > 0
+        ? '2 stars: hints cost the third star (3 stars need no hints).'
+        : '2 stars: 3 stars need at most one miss.')
+      : '1 star: 2 stars need at most four misses; 3 stars need ≤1 miss, no hints.';
+  const clicks = found + misses;
+  return {
+    found, misses, hintsUsed, streak,
+    foundPts, streakPts, missPenalty, hintPenalty,
+    total: scoreFor(found, misses, hintsUsed, streak),
+    accuracy: clicks ? Math.round(100 * found / clicks) : 100,
+    elapsedSec: Math.max(0, Math.round(elapsedSec)),
+    stars, starReason,
+  };
+}
 // Two-stage hints: stage 1 glows the quadrant, stage 2 rings the object.
 // Never points at the last remaining difference.
 export function pickHint(level, foundIds, stage) {
@@ -387,7 +428,69 @@ export const MODES = {
   daily: { name: 'Daily', timed: false, missPenalty: 'score' },
   endless: { name: 'Endless', timed: true, seconds: 90, missPenalty: 'time', missSeconds: 5 },
   mastery: { name: 'Mastery', timed: false, missPenalty: 'score' },
+  duel: { name: '2P Duel', timed: false, missPenalty: 'turn', players: 2 },
 };
+
+// ---------- 2P pass-and-play duel ----------
+// Two players share one screen and take turns clicking. A find scores
+// 100 + a growing streak bonus and KEEPS the turn; a miss costs 25 and
+// passes the turn. Clicking an already-found difference changes nothing.
+export function newDuel() {
+  return {
+    turn: 0, scores: [0, 0], foundBy: [0, 0], misses: [0, 0],
+    streaks: [0, 0], bestStreaks: [0, 0], foundIds: [],
+  };
+}
+export function duelApplyClick(duel, diffId) {
+  const p = duel.turn;
+  if (diffId >= 0 && duel.foundIds.includes(diffId)) return { event: 'already', player: p, points: 0 };
+  if (diffId >= 0) {
+    duel.foundIds.push(diffId);
+    duel.foundBy[p]++;
+    duel.streaks[p]++;
+    duel.bestStreaks[p] = Math.max(duel.bestStreaks[p], duel.streaks[p]);
+    const points = 100 + 15 * (duel.streaks[p] - 1);
+    duel.scores[p] += points;
+    return { event: 'found', player: p, points };
+  }
+  duel.misses[p]++;
+  duel.streaks[p] = 0;
+  duel.scores[p] = Math.max(0, duel.scores[p] - 25);
+  duel.turn = 1 - p;
+  return { event: 'miss', player: p, points: -25 };
+}
+// Winner once every difference is found: 0, 1, or -1 for a draw; null mid-game.
+export function duelWinner(duel, diffCount) {
+  if (duel.foundIds.length < diffCount) return null;
+  if (duel.scores[0] === duel.scores[1]) return -1;
+  return duel.scores[0] > duel.scores[1] ? 0 : 1;
+}
+
+// ---------- local Blitz leaderboard (top 10, stored by the UI) ----------
+export const LEADERBOARD_MAX = 10;
+export function sanitizeInitials(s) {
+  const letters = String(s || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+  return (letters + 'AAA').slice(0, 3);
+}
+// Returns a NEW board: entry inserted, sorted by score (ties: fewer misses
+// first), capped at LEADERBOARD_MAX. The input board is never mutated.
+export function addBlitzScore(board, entry) {
+  const clean = {
+    name: sanitizeInitials(entry.name),
+    score: Math.max(0, Math.floor(entry.score) || 0),
+    found: Math.max(0, Math.floor(entry.found) || 0),
+    misses: Math.max(0, Math.floor(entry.misses) || 0),
+    date: String(entry.date || ''),
+  };
+  return [...(board || []), clean]
+    .sort((a, b) => b.score - a.score || a.misses - b.misses)
+    .slice(0, LEADERBOARD_MAX);
+}
+export function blitzQualifies(board, score) {
+  if (score <= 0) return false;
+  const b = board || [];
+  return b.length < LEADERBOARD_MAX || score > b[b.length - 1].score;
+}
 // Workshop meta: stars restore the atelier and unlock permanent tools.
 export const WORKSHOP = [
   { stars: 3, name: 'Relight the lamp', tool: null },
@@ -399,5 +502,5 @@ export const WORKSHOP = [
 export function workshopState(totalStars) {
   return WORKSHOP.map((w) => ({ ...w, done: totalStars >= w.stars }));
 }
-export const NUMBERS_LINE = '6 scenes · 36 levels · 8 diff types · Campaign/Blitz/Zen/Daily/Endless · Mastery';
+export const NUMBERS_LINE = '6 scenes · 36 levels · 8 diff types · 6 modes · 2P duel · Mastery';
 

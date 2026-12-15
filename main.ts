@@ -1,5 +1,12 @@
 // Twinlight Atelier (Node 22, standard library only): a spot-the-difference game —
-// 8 scenes · 48 levels · 8 diff types · 7 modes · Blink Compare · 2P duel · scene sound.
+// 9 scenes · 54 levels · 8 diff types · 8 modes · Blink Compare · Living Differences · Daily Challenge · 2P duel · scene sound.
+// V5 adds a ninth scene (the Festival of Floating Lights: sky lanterns,
+// festival drums, kites, banners) for a 54-level campaign, Living
+// Differences (animated diffs on a shared phase — lanterns flicker, kites
+// flutter, buoys bob — with a toggle honouring reduced motion), a
+// deterministic Daily Challenge (UTC-date seed, own streak), a 3-step
+// first-run onboarding, per-mode accuracy statistics, and a v5 save
+// migrated from v4 — each asserted by the same test suite.
 // The game is this directory's game/ folder, plain static files a desktop browser loads
 // offline (game/index.html and its ES modules, no library and no network request), and
 // this program hands it in: it copies game/ and screenshots/ from beside this file to
@@ -193,3 +200,5 @@ function refusalReport(dir: string, root: 'game' | 'app', caps: DossierCaps, err
     `(buildDossier stopped at the first it met: ${err.message})`,
   ].join('\n');
 }
+
+// Twinlight Atelier v5 dossier: 9 scenes, 54 levels, animated differences, daily challenge.

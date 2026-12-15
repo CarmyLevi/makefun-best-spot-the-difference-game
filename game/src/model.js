@@ -1,8 +1,14 @@
 // Twinlight Atelier — pure game model (no DOM). Seeded procedural scenes, controlled
 // mutations, tested fairness. Imported by the browser UI and by node --test alike.
 //
-// Systems line: 8 scenes · 48 levels · 8 diff types · 7 modes · Blink Compare ·
-// 2P duel · scene sound.
+// Systems line: 9 scenes · 54 levels · 8 diff types · 8 modes · Blink Compare ·
+// Living Differences · Daily Challenge · 2P duel · scene sound.
+// V5 adds a ninth scene (the Festival of Floating Lights: sky lanterns,
+// festival drums, kites, banners) for a 54-level campaign, Living
+// Differences (animated diffs — lanterns flicker, kites flutter, buoys bob —
+// with a toggle that honours reduced motion), a deterministic Daily
+// Challenge (UTC-date seed, its own streak), a 3-step first-run onboarding,
+// per-mode accuracy statistics, and a v5 save with migration from v4.
 // V4 adds an eighth scene (the Twin Harbor: lighthouse, sailboat, anchor,
 // buoy) for a 48-level campaign, a Blink Compare tool (the right panel
 // alternates original/shifted so differences flicker, with a manual hold
@@ -75,10 +81,16 @@ export const OBSERVATORY_TYPES = ['telescope', 'orrery', 'hourglass', 'moonphase
 // sail stripe change, the anchor's rope coils multiply, the buoy's stripes
 // and bell shift.
 export const HARBOR_TYPES = ['lighthouse', 'sailboat', 'anchor', 'buoy'];
+// The four v5 festival objects. Each is asymmetric (flip shows) and carries
+// a detail mutation: the sky lantern's flame and rib count, the drum's
+// emblem and stud count, the kite's pattern and tail bows, the banner's
+// glyph and fringe. They are also the heart of Living Differences: sky
+// lanterns flicker and kites/banners flutter when animation is on.
+export const FESTIVAL_TYPES = ['skylantern', 'festdrum', 'kite', 'banner'];
 export const OBJECT_TYPES = [
   'clock', 'book', 'bottle', 'jar', 'gear', 'candle', 'frame', 'key', 'plant',
   'globe', 'star', 'cup', 'lantern', 'hat', ...ATELIER_TYPES, ...OBSERVATORY_TYPES,
-  ...HARBOR_TYPES,
+  ...HARBOR_TYPES, ...FESTIVAL_TYPES,
 ];
 
 export const SCENES = [
@@ -115,6 +127,10 @@ export const SCENES = [
     wall: ['#173a4d', '#0b2233'], floor: '#3d2f22', accent: '#ffb37f', glow: '#ffe3b3',
     types: ['lighthouse', 'sailboat', 'anchor', 'buoy', 'lantern', 'star', 'bottle', 'jar', 'key', 'frame', 'cup', 'hat'],
     layout: 'harbor' },
+  { id: 'festival', name: 'Festival of Floating Lights', tag: 'a thousand lanterns, twice',
+    wall: ['#5c2450', '#2a1230'], floor: '#4a2c1c', accent: '#ffd24b', glow: '#ffe9a8',
+    types: ['skylantern', 'festdrum', 'kite', 'banner', 'lantern', 'star', 'candle', 'jar', 'hat', 'cup', 'key', 'frame'],
+    layout: 'festival' },
 ];
 
 const PALETTE = ['#e8b34b', '#d95f4b', '#4ba3d9', '#7bc96f', '#b07fe0', '#e07fb0', '#4bd9c0', '#e8e3d5', '#d9824b', '#6f8fe0'];
@@ -132,6 +148,7 @@ export function zonesFor(layout) {
     case 'stalls': return [shelf(134, 13), shelf(222, 14), shelf(310, 14), shelf(398, 13), shelf(474, 13), shelf(520, 11)];
     case 'dome': return [shelf(126, 13), shelf(212, 14), shelf(298, 15), shelf(384, 14), shelf(466, 13), shelf(520, 11)];
     case 'harbor': return [shelf(124, 13), shelf(210, 14), shelf(296, 15), shelf(382, 14), shelf(464, 13), shelf(520, 11)];
+    case 'festival': return [shelf(122, 13), shelf(210, 14), shelf(298, 15), shelf(386, 14), shelf(466, 13), shelf(520, 11)];
     default: return [shelf(150, 10), shelf(300, 11), shelf(450, 10)];
   }
 }
@@ -363,6 +380,13 @@ function buildLevelOnce(sceneId, seed, diffCount, tier = 0, typePool = null) {
   targets.forEach((t, i) => {
     const type = types[i % types.length];
     const d = applyDiff(r, scene, left, right, emptyPool, t, type, i, ctx);
+    // Living Differences: tag each diff with its animation kind (or null).
+    // The kind derives from the mutated object's type, so the same object
+    // animates identically on both panels and the diff stays the data
+    // difference — animation can never create or hide a difference.
+    const animObj = d.type === 'add' ? right.find((o) => o.id === d.addedId) : t;
+    d.anim = animKindFor(animObj ? animObj.type : t.type, d.type);
+    d.animObjectId = d.type === 'add' ? d.addedId : d.targetId;
     for (const z of d.zones) ctx.zoneCentres.push({ x: z.x, y: z.y });
     diffs.push(d);
   });
@@ -448,7 +472,7 @@ export const PITY_MISSES = 6;
 export const PITY_STUCK_MS = 45000;
 
 // ---------- campaign & modes ----------
-export const CAMPAIGN_LEVELS = 48; // 8 scenes × 6 tiers
+export const CAMPAIGN_LEVELS = 54; // 9 scenes × 6 tiers
 export function campaignLevel(index) {
   const scene = SCENES[index % SCENES.length];
   const tier = Math.floor(index / SCENES.length); // 0..5
@@ -491,6 +515,7 @@ export const MODES = {
   endless: { name: 'Endless', timed: true, seconds: 90, missPenalty: 'time', missSeconds: 5 },
   mastery: { name: 'Mastery', timed: false, missPenalty: 'score' },
   expert: { name: 'Expert', timed: true, seconds: 75, missPenalty: 'time', missSeconds: 8, hints: false, diffs: 9, tier: 4, bonusPerFind: 25 },
+  challenge: { name: 'Daily Challenge', timed: true, seconds: 150, missPenalty: 'time', missSeconds: 5, diffs: 8, tier: 3 },
   duel: { name: '2P Duel', timed: false, missPenalty: 'turn', players: 2 },
 };
 // Expert hunts with no hint system at all: no hint button, no pity hints.
@@ -662,6 +687,7 @@ export const SCENE_SOUND = {
   market:      { name: 'Market lanterns',     wave: 'sine',     tempoMs: 2400, scale: [493.88, 554.37, 659.25, 739.99, 830.61],  miss: 155.56, hint: 554.37 },
   observatory: { name: 'Observatory bells',   wave: 'sine',     tempoMs: 3200, scale: [587.33, 659.25, 739.99, 880.0, 987.77],   miss: 123.47, hint: 880.0 },
   harbor:      { name: 'Harbor foghorns',     wave: 'triangle', tempoMs: 3600, scale: [329.63, 392.0, 493.88, 587.33, 659.25],   miss: 110.0,  hint: 493.88 },
+  festival:    { name: 'Festival drums',      wave: 'triangle', tempoMs: 2000, scale: [440.0, 523.25, 659.25, 783.99, 1046.5],   miss: 174.61, hint: 783.99 },
 };
 export function sceneSound(sceneId) { return SCENE_SOUND[sceneId] || SCENE_SOUND.atelier; }
 // The two-note find chime for a scene: climbs the scene scale with the
@@ -699,5 +725,145 @@ export function sceneAccuracy(stats, sceneId) {
   if (!s || s.found + s.misses === 0) return null;
   return Math.round(100 * s.found / (s.found + s.misses));
 }
-export const NUMBERS_LINE = '8 scenes · 48 levels · 8 diff types · 7 modes · Blink Compare · 2P duel · scene sound';
+// ---------- Living Differences: animated diffs (v5) ----------
+// Some differences live: lanterns flicker, kites and banners flutter, buoys
+// and boats bob, candles breathe. The animation kind is a pure function of
+// the mutated object's type (detail diffs on still objects get a soft
+// pulse), and the phase is a pure function of elapsed time. The SAME phase
+// drives both panels, so animation decorates a difference without ever
+// creating or hiding one. Reduced motion or the Living toggle off freezes
+// every phase at a still mid-pose.
+export const ANIM_KINDS = ['flicker', 'flutter', 'bob', 'pulse'];
+const ANIM_BY_TYPE = {
+  skylantern: 'flicker', lantern: 'flicker', candle: 'flicker', lighthouse: 'flicker',
+  kite: 'flutter', banner: 'flutter', sailboat: 'flutter', plant: 'flutter', hat: 'flutter',
+  buoy: 'bob', anchor: 'bob', festdrum: 'pulse', star: 'pulse', gear: 'pulse', orrery: 'pulse',
+};
+export function animKindFor(objectType, diffType) {
+  if (diffType === 'remove') return null; // nothing left to animate on the right
+  if (ANIM_BY_TYPE[objectType]) return ANIM_BY_TYPE[objectType];
+  return diffType === 'detail' ? 'pulse' : null;
+}
+// Phase 0..1 for one animated object. `active` is false (still pose 0.5)
+// when the toggle is off or reduced motion is on. Each object id offsets
+// the phase so lanterns never flicker in lockstep.
+export function animPhaseAt(elapsedMs, objectId = 0, opts = {}) {
+  if (opts.enabled === false || opts.reducedMotion) return { phase: 0.5, active: false };
+  const period = 1600;
+  const t = Math.max(0, Math.floor(elapsedMs) || 0) + (Math.abs(Math.floor(objectId) || 0) % 7) * 211;
+  const x = (t % period) / period;
+  return { phase: 0.5 - 0.5 * Math.cos(x * Math.PI * 2), active: true };
+}
+// The animated diffs of a level: ids + kinds, for the UI chip and tests.
+export function animatedDiffs(level) {
+  return (level.diffs || []).filter((d) => d.anim).map((d) => ({ id: d.id, kind: d.anim, objectId: d.animObjectId }));
+}
 
+// ---------- Daily Challenge (v5) ----------
+// One special level per UTC day, seeded only by the date (its own seed
+// namespace, distinct from the weekly-variant daily twin): 8 differences
+// at tier 3 on a 150-second clock. Same challenge for every player.
+export function challengeSeed(dateStr) { return hashSeed(`twinlight-challenge-${dateStr}`); }
+export function dailyChallenge(dateStr) {
+  const seed = challengeSeed(dateStr);
+  const scene = SCENES[seed % SCENES.length];
+  const level = buildLevel(scene.id, seed, MODES.challenge.diffs, MODES.challenge.tier);
+  return { date: dateStr, seed, sceneId: scene.id, diffs: MODES.challenge.diffs, seconds: MODES.challenge.seconds, level };
+}
+// Challenge streak, pure: completing today after yesterday extends the
+// streak, completing twice in one day changes nothing, a gap restarts at 1.
+export function challengeStreakNext(prev, dateStr) {
+  const p = prev || { lastDate: '', streak: 0, best: 0 };
+  if (p.lastDate === dateStr) return { lastDate: dateStr, streak: p.streak || 1, best: Math.max(p.best || 0, p.streak || 1) };
+  const y = new Date(Date.parse(`${dateStr}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  const streak = p.lastDate === y ? (p.streak || 0) + 1 : 1;
+  return { lastDate: dateStr, streak, best: Math.max(p.best || 0, streak) };
+}
+
+// ---------- first-run onboarding (v5) ----------
+// Three steps, shown once: compare, mark, use the tools. Pure step data +
+// a pure stepper the UI drives with Next/Back/Skip.
+export const ONBOARDING_STEPS = [
+  { title: '1 · Compare the twins', body: 'Two paintings of the same scene. The right twin has shifted — a jar moved, a clock jumped, a lantern changed colour.', action: 'next' },
+  { title: '2 · Click what changed', body: 'Click either panel where they differ. A gold ring with a shape + number marks each find. A wrong click is a miss — accuracy feeds your stars.', action: 'next' },
+  { title: '3 · Use the tools', body: 'Blink Compare flickers the twins so differences jump out. Living Differences make lanterns flicker and kites flutter. Hints glow a quadrant first, then ring the object — never the last difference.', action: 'start' },
+];
+export function onboardingNext(step, action) {
+  const last = ONBOARDING_STEPS.length - 1;
+  if (action === 'skip' || action === 'start') return { step: last, done: true };
+  if (action === 'back') return { step: Math.max(0, step - 1), done: false };
+  const next = Math.min(last, step + 1);
+  return { step: next, done: step >= last };
+}
+
+// ---------- per-mode accuracy statistics (v5) ----------
+// The scene-stats idea, per mode: the album shows where the keeper's eye
+// is sharpest by mode (Expert vs Zen vs Challenge...). Pure, input-safe.
+export function recordModeStats(stats, modeId, found, misses) {
+  const next = { ...(stats || {}) };
+  const cur = next[modeId] || { found: 0, misses: 0, played: 0 };
+  next[modeId] = {
+    found: cur.found + Math.max(0, Math.floor(found) || 0),
+    misses: cur.misses + Math.max(0, Math.floor(misses) || 0),
+    played: cur.played + 1,
+  };
+  return next;
+}
+export function modeAccuracy(stats, modeId) {
+  const s = (stats || {})[modeId];
+  if (!s || s.found + s.misses === 0) return null;
+  return Math.round(100 * s.found / (s.found + s.misses));
+}
+
+// ---------- save migration v4 -> v5 ----------
+// Pure: takes any older save object (v4 or earlier, or junk) and returns a
+// v5 save that preserves stars/unlocked/stats/boards while adding the v5
+// fields. A v4 player keeps every star; unlocked clamps to the 54-level
+// campaign; unknown shapes degrade to safe defaults, never a crash.
+export function migrateSave(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const stars = {};
+  if (r.stars && typeof r.stars === 'object') {
+    for (const [k, v] of Object.entries(r.stars)) {
+      const idx = Math.floor(Number(k));
+      const s = Math.max(0, Math.min(3, Math.floor(v) || 0));
+      if (Number.isFinite(idx) && idx >= 0 && idx < CAMPAIGN_LEVELS && s > 0) stars[idx] = s;
+    }
+  }
+  const dc = r.dailyChallenge && typeof r.dailyChallenge === 'object' ? r.dailyChallenge : {};
+  return {
+    version: 5,
+    stars,
+    unlocked: Math.max(1, Math.min(CAMPAIGN_LEVELS, Math.floor(r.unlocked) || 1)),
+    daily: r.daily && typeof r.daily === 'object' ? r.daily : {},
+    streak: Math.max(0, Math.floor(r.streak) || 0),
+    lastDaily: typeof r.lastDaily === 'string' ? r.lastDaily : '',
+    stats: {
+      found: Math.max(0, Math.floor(r.stats && r.stats.found) || 0),
+      misses: Math.max(0, Math.floor(r.stats && r.stats.misses) || 0),
+      played: Math.max(0, Math.floor(r.stats && r.stats.played) || 0),
+      bestStreak: Math.max(0, Math.floor(r.stats && r.stats.bestStreak) || 0),
+    },
+    sceneStats: r.sceneStats && typeof r.sceneStats === 'object' ? r.sceneStats : {},
+    modeStats: r.modeStats && typeof r.modeStats === 'object' ? r.modeStats : {},
+    dailyChallenge: {
+      lastDate: typeof dc.lastDate === 'string' ? dc.lastDate : '',
+      streak: Math.max(0, Math.floor(dc.streak) || 0),
+      best: Math.max(0, Math.floor(dc.best) || 0),
+      completed: dc.completed && typeof dc.completed === 'object' ? dc.completed : {},
+    },
+    onboardingSeen: r.onboardingSeen === true || (r.version === undefined && !!(r.stats && (r.stats.played || 0) > 0)),
+    animatedDiffs: r.animatedDiffs !== false,
+    muted: r.muted === true,
+    contrast: r.contrast === true,
+    reducedMotion: r.reducedMotion === true,
+    colorblind: r.colorblind !== false,
+    blitzBoard: Array.isArray(r.blitzBoard) ? r.blitzBoard.slice(0, LEADERBOARD_MAX) : [],
+    initials: typeof r.initials === 'string' ? r.initials : 'AAA',
+    expertBest: Math.max(0, Math.floor(r.expertBest) || 0),
+  };
+}
+export const NUMBERS_LINE = '9 scenes · 54 levels · 8 diff types · 8 modes · Blink Compare · Living Differences · Daily Challenge · 2P duel · scene sound';
+
+
+// Twinlight Atelier v5: Lantern Night Market scene, animated differences, daily challenge, onboarding.
